@@ -96,33 +96,6 @@ export async function getInternalJournalOptions({ organizationId }) {
     filters: { child: values("child"), specialist: values("specialist"), position: values("position") } };
 }
 
-export async function editInternalJournalEntry({ organizationId, id, date, clientId, specialistId, expectedVersion, actorUserId }) {
-  if (!isBotDate(date) || !Number.isInteger(clientId) || clientId < 1 || !Number.isInteger(specialistId) || specialistId < 1
-    || !Number.isInteger(expectedVersion) || expectedVersion < 1) fail("INVALID_COMPLETION");
-  return executeTransaction(async (db) => {
-    const result = await db.query("SELECT * FROM internal_lesson_completions WHERE organization_id = $1 AND id = $2 FOR UPDATE", [organizationId, id]);
-    const entry = result.rows[0];
-    if (!entry || !entry.completed) fail("LESSON_NOT_FOUND", 404);
-    if (entry.version !== expectedVersion) fail("JOURNAL_CHANGED", 409);
-    const child = await db.query(`SELECT concat_ws(' ', first_name, last_name, middle_name) AS name FROM clients
-      WHERE organization_id = $1 AND id = $2 FOR SHARE`, [organizationId, clientId]);
-    if (!child.rows[0]) fail("INVALID_CLIENT");
-    const specialist = await db.query(`SELECT COALESCE(NULLIF(TRIM(u.full_name), ''), u.username) AS name, COALESCE(p.label, '') AS position
-      FROM users u JOIN role_options r ON r.id = u.role_id LEFT JOIN position_options p ON p.id = u.position_id
-      WHERE u.organization_id = $1 AND u.id = $2 AND (LOWER(CONCAT_WS(' ', r.label, p.label)) LIKE ANY(ARRAY['%specialist%', '%spetsialist%', '%mutaxassis%', '%специалист%'])
-        OR EXISTS (SELECT 1 FROM internal_lesson_completions j WHERE j.organization_id = u.organization_id AND j.source_specialist_id = u.id)) FOR SHARE OF u`, [organizationId, specialistId]);
-    if (!specialist.rows[0]) fail("INVALID_SPECIALIST");
-    const actor = await db.query("SELECT COALESCE(NULLIF(TRIM(full_name), ''), username) AS name FROM users WHERE id = $1", [actorUserId]);
-    const version = entry.version + 1;
-    await db.query(`UPDATE internal_lesson_completions SET journal_date = $3::date, journal_client_id = $4, journal_specialist_id = $5,
-      journal_client_name = $6, journal_specialist_name = $7, journal_position_name = $8, version = $9 WHERE organization_id = $1 AND id = $2`,
-      [organizationId, id, date, clientId, specialistId, child.rows[0].name, specialist.rows[0].name, specialist.rows[0].position, version]);
-    await db.query(`INSERT INTO internal_lesson_journal_events (organization_id, completion_id, completed, version, actor_user_id, actor_name)
-      VALUES ($1,$2,TRUE,$3,$4,$5)`, [organizationId, id, version, actorUserId, actor.rows[0]?.name || ""]);
-    return { id: String(id), version };
-  });
-}
-
 export async function listInternalLessonJournal({ organizationId, search = "", dateFrom = "", dateTo = "", completed = null, page = 1, exportAll = false, child = "", specialist = "", position = "" }) {
   if ((dateFrom && !isBotDate(dateFrom)) || (dateTo && !isBotDate(dateTo)) || (dateFrom && dateTo && dateFrom > dateTo)) fail("INVALID_DATE_RANGE");
   const params = [organizationId, `%${search}%`, dateFrom || null, dateTo || null, completed, `%${child}%`, `%${specialist}%`, `%${position}%`];

@@ -28,7 +28,7 @@ test("bulk cancel modal targets the selected child across specialists, or retain
   assert.equal(openFor('','').state,null);
 });
 test("child bulk cancellation submits clientId without specialistId and refreshes the planner",async()=>{
-  let state=openFor('4','8').state,payload=null,refreshed=false;
+  let state={...openFor('4','8').state,reason:'Family trip'},payload=null,refreshed=false;
   const submit=compile('  async function handleSpecialistBulkCancelSubmit','  async function handleDayBulkEditSubmit',{
     specialistBulkCancelModal:state,canUpdateAppointments:true,canMutateSpecialistId:()=>{throw Error('No specialist selected');},
     setSpecialistBulkCancelModal:value=>{state=typeof value==='function'?value(state):value;},setMessage:()=>{},
@@ -36,6 +36,7 @@ test("child bulk cancellation submits clientId without specialistId and refreshe
     readApiResponseData:async()=>({cancelledCount:2}),refreshPlannerServerState:async()=>{refreshed=true;}
   },'handleSpecialistBulkCancelSubmit');
   await submit({preventDefault(){}});
+  assert.equal(payload.reason,'Family trip');
   assert.equal(payload.clientId,'4');assert.ok(!Object.hasOwn(payload,'specialistId'));
   assert.equal(payload.dateFrom,'2027-01-04');assert.equal(payload.dateTo,'2027-01-10');
   assert.equal(refreshed,true);assert.equal(state.open,false);

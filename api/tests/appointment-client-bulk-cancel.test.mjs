@@ -33,6 +33,8 @@ test("client bulk cancellation spans specialists and extends only that child's r
   assert.equal(response.json().cancelledCount,2);
   assert.equal(calls.cancel[0].organizationId,1);
   assert.equal(calls.cancel[0].clientId,4);
+  assert.equal(calls.cancel[0].note,'Absent');
+  assert.equal(calls.notify.length,1);
   assert.equal(calls.cancel[0].specialistId,null);
   assert.equal(calls.extend[0].clientId,4);
   assert.equal(calls.notify[0].data.cancellationScope,'client_range');
@@ -80,6 +82,8 @@ test("actual bulk SQL cancels only the selected child's pending, future, unticke
   await db.exec("INSERT INTO finance_tickets VALUES(1,5,'issued')");
   const result=await cancelAppointmentSchedulesForSpecialistRange({organizationId:1,actorUserId:9,clientId:1,dateFrom:botToday(),dateTo:tomorrow,note:'Absent',db});
   assert.deepEqual(result.map(row=>row.id),['1','2']);
+  assert.ok(result.every(row=>row.note==='Absent'));
+  assert.ok((await db.query('SELECT note FROM appointment_schedules WHERE id IN (1,2)')).rows.every(row=>row.note==='Absent'));
   const rows=(await db.query('SELECT id,status FROM appointment_schedules ORDER BY id')).rows;
   assert.deepEqual(rows.map(row=>row.status),['cancelled','cancelled','pending','confirmed','pending','pending','pending']);
   assert.equal((await db.query('SELECT COUNT(*)::integer AS count FROM appointment_status_history')).rows[0].count,2);

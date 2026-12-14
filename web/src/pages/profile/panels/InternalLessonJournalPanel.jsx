@@ -11,7 +11,7 @@ import "../../../css/components/internal-lessons.css";
 
 const TEXT = {
   uz: {
-    edit: "Tahrirlash", remove: "O‘chirish", save: "Saqlash", select: "Tanlang", removeConfirm: "Jurnaldan ushbu belgini o‘chirasizmi?",
+    remove: "O‘chirish", removeConfirm: "Jurnaldan ushbu belgini o‘chirasizmi?",
     filter: "Filtr", excel: "Excel’ga eksport",
     title: "Jurnal", date: "Sana", child: "Bola", specialist: "Mutaxassis", position: "Lavozim", action: "Amal",
     from: "Sanadan", to: "Sanagacha", search: "Qidirish", all: "Barchasi",
@@ -21,7 +21,7 @@ const TEXT = {
       JOURNAL_CHANGED: "Bu yozuv o‘zgargan. Jurnalni yangilang.", LESSON_NOT_FOUND: "Jurnal yozuvi topilmadi.", "Forbidden.": "Bu amal uchun ruxsat yo‘q." }
   },
   ru: {
-    edit: "Редактировать", remove: "Удалить", save: "Сохранить", select: "Выберите", removeConfirm: "Удалить эту отметку из журнала?",
+    remove: "Удалить", removeConfirm: "Удалить эту отметку из журнала?",
     filter: "Фильтр", excel: "Экспорт в Excel",
     title: "Журнал", date: "Дата", child: "Ребёнок", specialist: "Специалист", position: "Должность", action: "Действие",
     from: "С даты", to: "По дату", search: "Поиск", all: "Все",
@@ -39,32 +39,14 @@ async function request(path, options = {}) {
   return data;
 }
 
-function CorrectionDialog({ item, ui, busy, error, onClose, onConfirm }) {
-  const deleting = item.mode === "delete";
-  const [form, setForm] = useState({ date: item.journalDate, clientId: String(item.clientId || ""), specialistId: String(item.specialistId || "") });
-  const [options, setOptions] = useState({ clients: [], specialists: [] });
-  const [loading, setLoading] = useState(!deleting);
-  const [loadError, setLoadError] = useState(false);
-  useEffect(() => {
-    if (deleting) return;
-    const controller = new AbortController();
-    request("/options", { signal: controller.signal }).then((data) => { if (!controller.signal.aborted) setOptions(data); })
-      .catch(() => { if (!controller.signal.aborted) setLoadError(true); }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    return () => controller.abort();
-  }, [deleting]);
-  return <CompactDialog title={deleting ? ui.remove : ui.edit} closeLabel={ui.close} busy={busy} onClose={onClose}>
-    <form onSubmit={(event) => { event.preventDefault(); onConfirm(form); }}>
-    {deleting ? <><p>{item.clientName} · {item.specialistName}</p><p>{ui.removeConfirm}</p></> : loading ? <p>{ui.loading}</p> : loadError ? <p role="alert" className="internal-lesson-error">{ui.failure}</p> : <div className="internal-lesson-editor-fields">
-      <label className="field">{ui.date}<input type="date" required value={form.date} disabled={busy} onChange={(e) => setForm({ ...form, date: e.target.value })} /></label>
-      <div className="field"><span>{ui.child}</span><CustomSelect searchable value={form.clientId} disabled={busy} placeholder={ui.select}
-        options={options.clients.map((client) => ({ value: String(client.id), label: `${client.name} (#${client.id})` }))} onChange={(value) => setForm({ ...form, clientId: value })} /></div>
-      <div className="field"><span>{ui.specialist}</span><CustomSelect searchable value={form.specialistId} disabled={busy} placeholder={ui.select}
-        options={options.specialists.map((specialist) => ({ value: String(specialist.id), label: `${specialist.name}${specialist.position ? ` — ${specialist.position}` : ""}` }))} onChange={(value) => setForm({ ...form, specialistId: value })} /></div>
-    </div>}
-    {error && <p className="internal-lesson-error" role="alert">{error}</p>}
-    <div className="internal-lesson-editor-actions">
-      <ActionIconButton type="submit" className="btn" disabled={busy || loading || loadError || (!deleting && (!form.clientId || !form.specialistId))} label={busy ? ui.loading : deleting ? ui.remove : ui.save} icon={deleting ? "remove" : "save"} />
-    </div>
+function JournalDeleteDialog({ item, ui, busy, error, onClose, onConfirm }) {
+  return <CompactDialog title={ui.remove} closeLabel={ui.close} busy={busy} onClose={onClose}>
+    <form onSubmit={(event) => { event.preventDefault(); onConfirm(); }}>
+      <p>{item.clientName} · {item.specialistName}</p><p>{ui.removeConfirm}</p>
+      {error && <p className="internal-lesson-error" role="alert">{error}</p>}
+      <div className="internal-lesson-editor-actions">
+        <ActionIconButton type="submit" className="btn" disabled={busy} label={busy ? ui.loading : ui.remove} icon="remove" />
+      </div>
     </form>
   </CompactDialog>;
 }
@@ -138,15 +120,14 @@ export default function InternalLessonJournalPanel({ access, onClose }) {
     finally { setExporting(false); }
   }
 
-  async function correct(form) {
+  async function removeMark() {
     if (busy.current) return;
     busy.current = true;
     setCorrecting(true);
     setCorrectionError("");
     try {
-      const deleting = target.mode === "delete";
-      await request(`/${target.completionId}`, { method: deleting ? "DELETE" : "PUT", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ expectedVersion: target.currentVersion, ...(deleting ? {} : { date: form.date, clientId: Number(form.clientId), specialistId: Number(form.specialistId) }) }) });
+      await request(`/${target.completionId}`, { method: "DELETE", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expectedVersion: target.currentVersion }) });
       setTarget(null);
       setRevision((value) => value + 1);
     } catch (err) { setCorrectionError(errorText(err.message)); }
@@ -195,8 +176,7 @@ export default function InternalLessonJournalPanel({ access, onClose }) {
           <td>{item.clientId || "—"}</td><td>{item.clientName}</td><td>{item.specialistName}</td><td>{item.positionName || "—"}</td>
           <td>
             {access.update && <div className="journal-row-actions">
-              <ActionIconButton className="header-btn" onClick={() => { setCorrectionError(""); setTarget({ ...item, mode: "edit" }); }} label={ui.edit} icon="edit" />
-              <ActionIconButton className="header-btn" onClick={() => { setCorrectionError(""); setTarget({ ...item, mode: "delete" }); }} label={ui.remove} icon="remove" />
+              <ActionIconButton className="header-btn" onClick={() => { setCorrectionError(""); setTarget(item); }} label={ui.remove} icon="remove" />
             </div>}
           </td>
         </tr>)}</tbody>
@@ -208,6 +188,6 @@ export default function InternalLessonJournalPanel({ access, onClose }) {
         <ActionIconButton type="button" disabled={pagination.page >= pagination.totalPages} onClick={() => setPage(pagination.page + 1)} label={ui.next} icon="next" />
       </div>
     </>}
-    {target && <CorrectionDialog item={target} ui={ui} busy={correcting} error={correctionError} onClose={() => setTarget(null)} onConfirm={correct} />}
+    {target && <JournalDeleteDialog item={target} ui={ui} busy={correcting} error={correctionError} onClose={() => setTarget(null)} onConfirm={removeMark} />}
   </section>;
 }

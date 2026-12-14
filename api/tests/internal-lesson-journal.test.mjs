@@ -4,7 +4,7 @@ import Fastify from "fastify";
 
 process.env.JWT_SECRET ||= "journal-test-secret";
 const { default: pool } = await import("../src/config/db.js");
-const { setInternalLessonCompletion, undoHistoricalInternalLesson, correctInternalLessonCompletion, editInternalJournalEntry, listInternalLessonJournal } = await import("../src/modules/internal-lessons/internal-lesson-journal.service.js");
+const { setInternalLessonCompletion, undoHistoricalInternalLesson, correctInternalLessonCompletion, listInternalLessonJournal } = await import("../src/modules/internal-lessons/internal-lesson-journal.service.js");
 const { default: journalRoutes } = await import("../src/modules/internal-lessons/internal-lesson-journal.routes.js");
 const { clearRolePermissionsCache } = await import("../src/modules/users/access.service.js");
 
@@ -167,29 +167,14 @@ test("journal list and Excel export apply identical period, person and status fi
   await assert.rejects(listInternalLessonJournal({ ...filters, dateFrom: "2026-11-01" }), /INVALID_DATE_RANGE/);
 });
 
-test("journal edits validate scoped entities and keep the bot's original lesson identity", async (t) => {
-  const calls = stubTransaction(t, (sql) => {
-    if (sql.includes("SELECT *")) return { rows: [{ id: "20", completed: true, version: 3 }] };
-    if (sql.includes("FROM clients")) return { rows: [{ name: "Changed child" }] };
-    if (sql.includes("FROM users u")) return { rows: [{ name: "Changed specialist", position: "Logoped" }] };
-    if (sql.includes("FROM users WHERE")) return { rows: [{ name: "Admin" }] };
-    return { rows: [] };
-  });
-  await editInternalJournalEntry({ organizationId: 7, id: "20", date: "2026-10-20", clientId: 4, specialistId: 8, expectedVersion: 3, actorUserId: 2 });
-  const update = calls.find(({ sql }) => sql.includes("SET journal_date"));
-  assert.deepEqual(update.params, [7, "20", "2026-10-20", 4, 8, "Changed child", "Changed specialist", "Logoped", 4]);
-  assert.ok(!update.sql.includes("source_client_id =") && !update.sql.includes("schedule_date ="));
-  assert.ok(calls.some(({ sql }) => sql.includes("INSERT INTO internal_lesson_journal_events")));
-});
-
-test("journal edits reject foreign children and stale or removed records", async (t) => {
-  let entry = { completed: true, version: 3 };
-  stubTransaction(t, (sql) => ({ rows: sql.includes("SELECT *") ? [entry] : [] }));
-  const input = { organizationId: 7, id: "20", date: "2026-10-20", clientId: 99, specialistId: 8, expectedVersion: 3, actorUserId: 2 };
-  await assert.rejects(editInternalJournalEntry(input), /INVALID_CLIENT/);
-  await assert.rejects(editInternalJournalEntry({ ...input, expectedVersion: 2 }), /JOURNAL_CHANGED/);
-  entry = { completed: false, version: 3 };
-  await assert.rejects(editInternalJournalEntry(input), /LESSON_NOT_FOUND/);
+test("journal field editing endpoint is unavailable while deletion remains registered", async (t) => {
+  const app = Fastify();
+  await app.register(journalRoutes, { prefix: "/api/internal-lesson-journal" });
+  t.after(() => app.close());
+  const response = await app.inject({ method: "PUT", url: "/api/internal-lesson-journal/20",
+    payload: { date: "2026-10-20", clientId: 4, specialistId: 8, expectedVersion: 3 } });
+  assert.equal(response.statusCode, 404);
+  assert.ok(app.hasRoute({ method: "DELETE", url: "/api/internal-lesson-journal/:id" }));
 });
 
 test("journal access does not follow planner permissions", async (t) => {

@@ -35,12 +35,13 @@ export function formatInternalLessonDate(date, compact = false) {
   return compact ? `${day}.${month}` : `${day}.${month}.${year}`;
 }
 
-export function toggleInternalLessonSeriesSelection(items, item, selected) {
+export function toggleInternalLessonSeriesSelection(items, item, selected, multiple = true) {
   if (item.completed) return selected;
   const related = items.filter((other) => !other.completed && (other.id === item.id || (
     item.seriesId && other.seriesId === item.seriesId && other.clientId === item.clientId && other.specialistId === item.specialistId
   ))).map((other) => other.id);
   if (!related.length) return selected;
+  if (!multiple) return related;
   return related.every((id) => selected.includes(id))
     ? selected.filter((id) => !related.includes(id))
     : [...new Set([...selected, ...related])];

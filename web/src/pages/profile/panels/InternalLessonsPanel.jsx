@@ -183,6 +183,7 @@ export default function InternalLessonsPanel({ access, onClose }) {
   const [formError, setFormError] = useState("");
   const [saving, setSaving] = useState(false);
   const [selectionMode, setSelectionMode] = useState(false);
+  const [multipleSelection, setMultipleSelection] = useState(false);
   const [showPositions, setShowPositions] = useState(false);
   const [selected, setSelected] = useState([]);
   const [bulk, setBulk] = useState(null);
@@ -246,7 +247,7 @@ export default function InternalLessonsPanel({ access, onClose }) {
 
   function changeFilter(field, value) {
     setActionError("");
-    setSelected([]); setSelectionMode(false); drag.current = null; setDragOverDay(null);
+    setSelected([]); setSelectionMode(false); setMultipleSelection(false); drag.current = null; setDragOverDay(null);
     setItems([]);
     setLoading(Boolean(value || (field === "clientId" ? filter.specialistId : filter.clientId)));
     setFilter((current) => changeInternalLessonFilter(current, field, value));
@@ -291,7 +292,7 @@ export default function InternalLessonsPanel({ access, onClose }) {
     busyRef.current = true; setSaving(true); setFormError(""); setActionError("");
     try {
       await request("/calendar/actions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...action, weekStart }) });
-      setSelected([]); setBulk(null); setSelectionMode(false); setRevision((value) => value + 1);
+      setSelected([]); setBulk(null); setSelectionMode(false); setMultipleSelection(false); setRevision((value) => value + 1);
     } catch (error) { if (bulk) setFormError(errorText(error.message)); else setActionError(errorText(error.message)); }
     finally { busyRef.current = false; setSaving(false); }
   }
@@ -323,14 +324,14 @@ export default function InternalLessonsPanel({ access, onClose }) {
       onClick={(event) => {
         if (Date.now() < suppressClickUntil.current || event.detail > 1 || item.completed || !(access.update || access.delete)) return;
         setSelectionMode(true);
-        setSelected((current) => toggleInternalLessonSeriesSelection(items, item, current));
+        setSelected((current) => toggleInternalLessonSeriesSelection(items, item, current, multipleSelection));
       }}
       onDoubleClick={() => {
         if (Date.now() < suppressClickUntil.current) return;
-        setSelected([]); setSelectionMode(false); setActionError(""); openEditor(day, item);
+        setSelected([]); setSelectionMode(false); setMultipleSelection(false); setActionError(""); openEditor(day, item);
       }}
       onKeyDown={(event) => {
-        if (event.key === "Enter") { event.preventDefault(); setSelected([]); setSelectionMode(false); openEditor(day, item); }
+        if (event.key === "Enter") { event.preventDefault(); setSelected([]); setSelectionMode(false); setMultipleSelection(false); openEditor(day, item); }
       }}>
       <strong title={item && !specialistMode ? [item.specialistName, item.positionName].filter(Boolean).join(" · ") : cardLabel}>{cardLabel}</strong>
       {item.normWarning && <span className="internal-lesson-norm-warning" title={normWarningText(ui,item.normWarning)} aria-label={normWarningText(ui,item.normWarning)}>!</span>}
@@ -342,11 +343,6 @@ export default function InternalLessonsPanel({ access, onClose }) {
   return <section className="all-users-panel crm-compact-panel internal-lessons-panel">
     <div className="all-users-head"><div className="internal-lesson-heading"><h3>{ui.title}</h3><p className="internal-lesson-hint">{ui.subtitle}</p></div>
 
-    <div className="internal-lesson-week-switcher">
-      <button type="button" className="header-btn" aria-label={ui.previousWeek} disabled={saving} onClick={() => { setWeekStart(shiftInternalLessonDate(weekStart, -7)); setSelected([]); }}>◀</button>
-      <button type="button" className="header-btn" disabled={saving} title={ui.todayWeek} onClick={() => { setWeekStart(internalLessonWeek()); setSelected([]); }}>{formatInternalLessonDate(weekStart)} — {formatInternalLessonDate(weekEnd)}</button>
-      <button type="button" className="header-btn" aria-label={ui.nextWeek} disabled={saving} onClick={() => { setWeekStart(shiftInternalLessonDate(weekStart, 7)); setSelected([]); }}>▶</button>
-    </div>
     <div className="internal-lesson-filters">
       <div className="field"><span>{ui.child}</span>
         <CustomSelect value={filter.clientId} onChange={(value) => changeFilter("clientId", value)}
@@ -360,6 +356,11 @@ export default function InternalLessonsPanel({ access, onClose }) {
           options={options.specialists.map((s) => ({ value: String(s.id), label: `${s.name}${s.isActive ? "" : ` (${ui.inactive})`}`, endLabel: s.positionName }))}
           placeholder={ui.chooseSpecialist} disabled={optionsLoading || Boolean(optionsError)} searchable searchPlaceholder={ui.search} emptyText={ui.noOptions} />
       </div>
+    <div className="internal-lesson-week-switcher">
+      <button type="button" className="header-btn" aria-label={ui.previousWeek} disabled={saving} onClick={() => { setWeekStart(shiftInternalLessonDate(weekStart, -7)); setSelected([]); }}>◀</button>
+      <button type="button" className="header-btn" disabled={saving} title={ui.todayWeek} onClick={() => { setWeekStart(internalLessonWeek()); setSelected([]); }}>{formatInternalLessonDate(weekStart)} — {formatInternalLessonDate(weekEnd)}</button>
+      <button type="button" className="header-btn" aria-label={ui.nextWeek} disabled={saving} onClick={() => { setWeekStart(shiftInternalLessonDate(weekStart, 7)); setSelected([]); }}>▶</button>
+    </div>
     </div>
       <div className="all-users-head-actions">
         {filter.clientId && <ActionIconButton className="header-btn" icon="swap" aria-pressed={showPositions}
@@ -372,7 +373,7 @@ export default function InternalLessonsPanel({ access, onClose }) {
       {access.delete && <ActionIconButton className="header-btn" label={ui.bulkDelete} icon="remove" disabled={saving || !selected.length} onClick={() => openBulk("bulkDelete")} />}
     </div>}
         {hasSelection && (access.update || access.delete) && <ActionIconButton className="header-btn" label={selectionMode ? ui.clearSelection : ui.selectMode} icon={selectionMode ? "close" : "check"}
-          disabled={saving || loading} aria-pressed={selectionMode} onClick={() => { setSelectionMode((value) => !value); setSelected([]); }} />}
+          disabled={saving || loading} aria-pressed={selectionMode} onClick={() => { setMultipleSelection(!selectionMode); setSelectionMode((value) => !value); setSelected([]); }} />}
         </div>
         <ActionIconButton type="button" className="header-btn" disabled={exporting} onClick={() => { setExportError(""); setExportRange({ dateFrom: weekStart, dateTo: weekEnd }); }} label={exporting ? ui.loading : language === "ru" ? "Экспорт всех данных в Excel" : "Barchasini Excel’ga eksport"} icon="export" />
         <ActionIconButton type="button" className="header-btn" disabled={loading || optionsLoading || saving} onClick={() => { setSelected([]); setRevision((value) => value + 1); }} label={ui.retry} icon="refresh" />

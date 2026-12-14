@@ -19,6 +19,9 @@ test("one click selects a matching recurring lesson across weekdays without sele
   assert.deepEqual(toggleInternalLessonSeriesSelection(items,first,[]),[1,2]);
   assert.deepEqual(toggleInternalLessonSeriesSelection(items,first,[1,2,4]),[4]);
   assert.deepEqual(toggleInternalLessonSeriesSelection(items,items[3],[1,2]),[1,2,4]);
+  assert.deepEqual(toggleInternalLessonSeriesSelection(items,items[3],[1,2],false),[4]);
+  assert.deepEqual(toggleInternalLessonSeriesSelection(items,first,[4],false),[1,2]);
+  assert.deepEqual(toggleInternalLessonSeriesSelection(items,first,[1,2],false),[1,2]);
   assert.deepEqual(toggleInternalLessonSeriesSelection(items,items[2],[]),[]);
   const detached=[{...first,seriesId:null},{...first,id:2,seriesId:null}];
   assert.deepEqual(toggleInternalLessonSeriesSelection(detached,detached[0],[]),[1]);

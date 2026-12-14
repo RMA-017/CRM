@@ -41,6 +41,7 @@ async function fixture(t, beforeMigration = null) {
   if (beforeMigration) await beforeMigration(db);
   await db.exec(await readFile(new URL("../database/migrations/20261214_000001_internal_lesson_calendar.sql", import.meta.url), "utf8"));
   await db.exec(await readFile(new URL("../database/migrations/20261214_000002_internal_lesson_norms.sql", import.meta.url), "utf8"));
+  await db.exec(await readFile(new URL("../database/migrations/20261214_000003_sync_internal_lesson_positions.sql", import.meta.url), "utf8"));
   return db;
 }
 
@@ -233,7 +234,7 @@ test("new earlier-week cards are excess before older later-week cards, and uncon
     VALUES(1,1,2,ARRAY[1,2,3,4,5]::smallint[],$1::date)`,[week]);
   const updated=await list(db);
   assert.ok(updated.filter(row=>row.positionName==='ABA').every(row=>!row.normWarning));
-  assert.equal(updated.filter(row=>row.normWarning).length,1);
+  assert.equal(updated.filter(row=>row.normWarning).length,week < botToday() ? 1 : 0);
 });
 
 test("norm preview is advisory, counts other specialists, and excludes the edited occurrence from projected totals",async(t)=>{
@@ -252,4 +253,24 @@ test("norm preview is advisory, counts other specialists, and excludes the edite
   assert.equal((await getLessonNorms({organizationId:1,db})).items[0].weeklyLimit,3);
   await assert.rejects(saveLessonNorm({organizationId:2,positionId:1,weeklyLimit:5,db}),/POSITION_NOT_FOUND/);
   await assert.rejects(saveLessonNorm({organizationId:1,positionId:1,weeklyLimit:0,db}),/INVALID_NORM/);
+});
+
+
+test("staff position updates pending plans and norms but preserves completed and past lessons", async(t)=>{
+  const db=await fixture(t);
+  await db.exec("INSERT INTO position_options(id,organization_id,label) VALUES(2,1,'ABA')");
+  await saveLessonNorm({organizationId:1,positionId:2,weeklyLimit:1,db});
+  await list(db,nextWeek);
+  await db.query("INSERT INTO internal_lessons(organization_id,client_id,specialist_id,week_days,starts_on) VALUES(1,1,1,ARRAY[1,2,3,4,5,6,7]::smallint[],$1::date)",[botToday()]);
+  const marked=(await list(db)).find(row=>row.scheduleDate===botToday());
+  await setInternalLessonCompletion({organizationId:1,lessonId:marked.id,specialistId:1,expectedClientId:1,date:marked.scheduleDate,completed:true,telegramUserId:10,db});
+  await db.exec("UPDATE users SET position_id=2 WHERE organization_id=1 AND id=1");
+  const updated=await list(db,nextWeek);
+  assert.equal((await list(db)).find(row=>row.id===marked.id).positionName,'Logoped');
+  assert.ok(updated.filter(row=>row.id!==marked.id).every(row=>row.positionName==='ABA'));
+  const current=await list(db);
+  assert.ok(current.filter(row=>row.scheduleDate>=botToday() && row.id!==marked.id).every(row=>row.positionName==='ABA'));
+  assert.ok(current.filter(row=>row.scheduleDate<botToday()).every(row=>row.positionName==='Logoped'));
+  assert.equal(current.filter(row=>row.normWarning).length,Math.max(0,current.filter(row=>row.scheduleDate>=botToday() && row.id!==marked.id).length-1));
+  assert.ok((await list(db,shiftBotDate(nextWeek,7))).every(row=>row.positionName==='ABA'));
 });
