@@ -1,3 +1,4 @@
+import { internalLessonStorageKey, readInternalLessonSelection, saveInternalLessonSelection } from "../internal-lessons.storage.js";
 import ActionIconButton from "../../../components/ActionIconButton.jsx";
 import CompactDialog from "../../../components/CompactDialog.jsx";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -7,8 +8,10 @@ import InternalLessonBulkEditor from "./InternalLessonBulkEditor.jsx";
 import { useI18n } from "../../../i18n/I18nProvider.jsx";
 import { apiFetch, readApiResponseData } from "../../../lib/api.js";
 import { buildExportFilename, exportExcelWorkbook } from "../../../lib/excel-export.js";
-import { changeInternalLessonFilter, getInternalLessonCards, getInternalLessonDaySummary, toggleInternalLessonDay, internalLessonToday, internalLessonWeek, shiftInternalLessonDate, formatInternalLessonDate, toggleInternalLessonSeriesSelection } from "../internal-lessons.helpers.js";
+import { changeInternalLessonFilter, getInternalLessonCards, getInternalLessonDaySummary, toggleInternalLessonDay, internalLessonWeek, shiftInternalLessonDate, formatInternalLessonDate, toggleInternalLessonSeriesSelection } from "../internal-lessons.helpers.js";
 import "../../../css/components/internal-lessons.css";
+
+const PLANNER_DAY_LABELS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
 const TEXT = {
   uz: {
@@ -172,16 +175,17 @@ function LessonEditor({ form, setForm, options, ui, access, saving, error, weekS
   );
 }
 
-export default function InternalLessonsPanel({ access, onClose }) {
-  const { language, t } = useI18n();
+export default function InternalLessonsPanel({ access, onClose, currentUserId = "", organizationId = "" }) {
+  const { language, t, translate } = useI18n();
   const ui = TEXT[language] || TEXT.uz;
-  const calendarToday = internalLessonToday();
   const [options, setOptions] = useState({ clients: [], specialists: [], weekDays: [] });
   const [optionsLoading, setOptionsLoading] = useState(true);
   const [optionsError, setOptionsError] = useState("");
-  const [filter, setFilter] = useState({ clientId: "", specialistId: "", mode: "client" });
+  const storageKey = internalLessonStorageKey(currentUserId, organizationId);
+  const [initialSelection] = useState(() => readInternalLessonSelection(storageKey));
+  const [filter, setFilter] = useState(initialSelection.filter);
   const [items, setItems] = useState([]);
-  const [weekStart, setWeekStart] = useState(() => internalLessonWeek());
+  const [weekStart, setWeekStart] = useState(initialSelection.weekStart);
   const weekEnd = shiftInternalLessonDate(weekStart, 6);
   const [exportRange, setExportRange] = useState(null);
   const [exportError, setExportError] = useState("");
@@ -235,10 +239,14 @@ export default function InternalLessonsPanel({ access, onClose }) {
   }, [revision, errorText]);
 
   useEffect(() => {
+    if (!optionsLoading && !optionsError) saveInternalLessonSelection(storageKey, { filter, weekStart });
+  }, [storageKey, filter, weekStart, optionsLoading, optionsError]);
+
+  useEffect(() => {
     const controller = new AbortController();
     setItems([]);
     setListError("");
-    if (!filter.clientId && !filter.specialistId) { setLoading(false); return () => controller.abort(); }
+    if (optionsLoading || optionsError || (!filter.clientId && !filter.specialistId)) { setLoading(false); return () => controller.abort(); }
     setLoading(true);
     const params = new URLSearchParams();
     if (filter.clientId) params.set("clientId", filter.clientId);
@@ -249,7 +257,7 @@ export default function InternalLessonsPanel({ access, onClose }) {
     }).catch((err) => { if (!controller.signal.aborted) setListError(errorText(err.message)); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [filter.clientId, filter.specialistId, revision, errorText, weekStart, weekEnd]);
+  }, [filter.clientId, filter.specialistId, revision, errorText, weekStart, weekEnd, optionsLoading, optionsError]);
 
   const specialistMode = filter.mode === "specialist" && Boolean(filter.specialistId);
   const hasSelection = Boolean(filter.clientId || filter.specialistId);
@@ -410,9 +418,9 @@ export default function InternalLessonsPanel({ access, onClose }) {
           {options.weekDays.map((day) => <section key={day} className={`internal-lesson-day ${dragOverDay === day ? "is-drop-target" : ""}`} aria-label={ui.dayNames[day]}
             onDragOverCapture={(event) => { if (drag.current && access.update && !selectionMode) { event.preventDefault(); event.dataTransfer.dropEffect = "move"; setDragOverDay(day); } }}
             onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setDragOverDay(null); }} onDropCapture={(event) => dropLesson(event, day)}>
-            <h4 className={`appointment-day-head internal-lesson-day-head ${shiftInternalLessonDate(weekStart, day - 1) === calendarToday ? "appointment-day-is-today" : ""}`}>
-              <span>{ui.dayNames[day]}</span>
-              <small><time dateTime={shiftInternalLessonDate(weekStart, day - 1)}>{formatInternalLessonDate(shiftInternalLessonDate(weekStart, day - 1), true)}</time>
+            <h4 className="appointment-day-head internal-lesson-day-head">
+              <span>{translate(PLANNER_DAY_LABELS[day - 1])}</span>
+              <small><time dateTime={shiftInternalLessonDate(weekStart, day - 1)}>{new Date(`${shiftInternalLessonDate(weekStart, day - 1)}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" })}</time>
                 <output className="internal-lesson-day-count" aria-label={ui.completedCount} title={ui.completedCount}>
                   {getInternalLessonDaySummary(items, day).completed}/{getInternalLessonDaySummary(items, day).total}
                 </output>

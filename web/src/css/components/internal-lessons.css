@@ -67,7 +67,7 @@
 .internal-lesson-grid-scroll { overflow-x: auto; padding-bottom: 8px; scrollbar-width: thin; }
 .internal-lesson-grid { display: grid; grid-template-columns: repeat(var(--internal-days), minmax(140px, 1fr)); gap: 8px; min-width: calc(var(--internal-days) * 148px - 8px); align-items: start; }
 .internal-lesson-day { background: #f8fafc; border: 1px solid #e5ebf3; border-radius: 9px; padding: 8px; }
-.internal-lesson-day > .internal-lesson-day-head { margin: -8px -8px 8px; padding: 4px 6px; min-height: 44px; border-bottom: 1px solid #c8d9ef; border-radius: 8px 8px 0 0; background: #eaf2fc; text-align: center; }
+.internal-lesson-day > .internal-lesson-day-head { margin: -8px -8px 8px; padding: 4px 6px; min-height: 44px; border-bottom: 1px solid #e5ebf3; background: transparent; text-align: center; }
 .internal-lesson-day-head > small { display: flex; align-items: center; justify-content: center; gap: 5px; }
 .internal-lesson-day-head time { white-space: nowrap; }
 .internal-lesson-day-count { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; margin-left: 0; padding: 0 4px; border-radius: 5px; background: #e8eef6; color: #64748b; font-size: 10px; font-weight: 500; line-height: 1.5; }
@@ -185,3 +185,5 @@ dialog.journal-correction-dialog { width: min(360px, calc(100vw - 24px)); }
 }
 
 .internal-lesson-days label.is-locked { opacity: .45; cursor: not-allowed; background: #f1f5f9; border-color: #cbd5e1; color: #64748b; }
+
+.internal-lesson-day-head .internal-lesson-day-count { background: transparent; padding: 0; }

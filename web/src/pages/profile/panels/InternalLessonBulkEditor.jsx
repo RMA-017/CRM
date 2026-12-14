@@ -19,6 +19,7 @@ export default function InternalLessonBulkEditor({ bulk, options, ui, busy, erro
       } : {}) }); }}>
       <p>{ui.selected}: {bulk.items.length}. {ui.allDaysNotice}</p>
       {!deleting && <>
+        <div className="internal-lesson-editor-fields">
         <div className="field"><span>{ui.specialist}</span><CustomSelect value={specialistId} onChange={setSpecialistId}
           disabled={busy} searchable menuPortal maxVisibleOptions={10} placeholder={ui.keepCurrent} searchPlaceholder={ui.search}
           options={[{ value: "", label: ui.keepCurrent }, ...options.specialists.filter((s) => s.isActive).map((s) => ({ value: String(s.id), label: s.name, endLabel: s.positionName }))]} />
@@ -26,6 +27,7 @@ export default function InternalLessonBulkEditor({ bulk, options, ui, busy, erro
         <div className="field"><span>{ui.service}</span><CustomSelect value={serviceId} onChange={setServiceId}
           disabled={busy} searchable menuPortal maxVisibleOptions={10} placeholder={ui.keepCurrent} searchPlaceholder={ui.search}
           options={[{ value: "", label: ui.keepCurrent }, ...(options.services || []).filter(s => s.isActive).map(s => ({ value: String(s.id), label: s.name }))]} />
+        </div>
         </div>
         <fieldset className="internal-lesson-days" disabled={busy}><legend>{ui.days}</legend>
           {days.map((day) => {

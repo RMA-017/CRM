@@ -525,7 +525,9 @@ function ProfileMainContent({
         ) : null}
         {mainView === "internal-lessons" ? (
           <Suspense fallback={PANEL_LOADING_FALLBACK}>
-            <InternalLessonsPanel access={internalLessonsAccess} onClose={closeAppointmentPanel} />
+            <InternalLessonsPanel key={`internal-lessons:${profile?.organizationId}:${profile?.id}`}
+              currentUserId={profile?.id} organizationId={profile?.organizationId}
+              access={internalLessonsAccess} onClose={closeAppointmentPanel} />
           </Suspense>
         ) : null}
         {mainView === "caregivers" ? (
