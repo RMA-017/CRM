@@ -25,11 +25,11 @@ export async function listInternalLessonCalendar({ organizationId, clientId = nu
   validateRange(dateFrom, dateTo);
   if (!clientId && !specialistId && !exportAll) fail("SELECT_FILTER", 400);
   await ensureInternalLessonCalendar({ organizationId, throughDate: dateTo, db });
-  const { rows } = await db.query(`SELECT o.id, o.revision, o.series_id AS "seriesId",
+  const { rows } = await db.query(`SELECT o.id, o.revision, o.series_id AS "seriesId", o.group_id AS "groupId",
     o.client_id AS "clientId", o.specialist_id AS "specialistId", o.schedule_date::text AS "scheduleDate",
     ARRAY[EXTRACT(ISODOW FROM o.schedule_date)::smallint] AS "weekDays",
     COALESCE(l.week_days, ARRAY[EXTRACT(ISODOW FROM o.schedule_date)::smallint]) AS "seriesWeekDays",
-    o.service_id AS "serviceId", o.service_name AS "serviceName",
+    COALESCE(l.starts_on=l.ends_on,FALSE) AS "isSingleLesson", o.service_id AS "serviceId", o.service_name AS "serviceName",
     o.client_name AS "clientName", o.specialist_name AS "specialistName", o.position_name AS "positionName",
     EXISTS (SELECT 1 FROM internal_lesson_completions j WHERE j.organization_id = o.organization_id
       AND j.source_lesson_id = o.source_lesson_id AND j.source_client_id = o.client_id
@@ -42,10 +42,10 @@ export async function listInternalLessonCalendar({ organizationId, clientId = nu
   return { items: items.map((row) => ({ ...row, completionByDay: { [row.weekDays[0]]: row.completed } })), dateFrom, dateTo };
 }
 
-async function insertSeries(db, organizationId, input, start, end = null) {
+async function insertSeries(db, organizationId, input, start, end = null, groupId = null, normOrder = null) {
   const { rows } = await db.query(`INSERT INTO internal_lessons
-    (organization_id,client_id,specialist_id,week_days,starts_on,ends_on,service_id) VALUES ($1,$2,$3,$4::smallint[],$5::date,$6::date,$7) RETURNING id`,
-    [organizationId, input.clientId, input.specialistId, input.weekDays, start, end, input.serviceId || null]);
+    (organization_id,client_id,specialist_id,week_days,starts_on,ends_on,service_id,group_id,norm_created_order) VALUES ($1,$2,$3,$4::smallint[],$5::date,$6::date,$7,$8,COALESCE($9::bigint,nextval('internal_lesson_norm_order'))) RETURNING id`,
+    [organizationId, input.clientId, input.specialistId, input.weekDays, start, end, input.serviceId || null, groupId, normOrder]);
   return rows[0].id;
 }
 async function validateService(db, organizationId, serviceId, previousServiceId = null) {
@@ -69,11 +69,16 @@ export async function performCalendarAction({ organizationId, action, db = null 
   const through = shiftBotDate(week, 6);
   await ensureInternalLessonCalendar({ organizationId, throughDate: through, db });
   if (action.kind === "create") {
+    if (action.scope === "week") fail("INVALID_ACTION",400);
     const input = normalizeInternalLesson(action.input);
     if (!input.serviceId) fail("SERVICE_REQUIRED",400);
     await validateService(db,organizationId,input.serviceId);
     await validateLesson(db, organizationId, { client_id: input.clientId, specialist_id: input.specialistId, week_days: input.weekDays });
-    await insertSeries(db, organizationId, input, week > today ? week : today);
+    if (action.scope === "single") {
+      if (input.weekDays.length !== 1) fail("SINGLE_DAY_REQUIRED",400);
+      const date = shiftBotDate(week,input.weekDays[0]-1);
+      await insertSeries(db,organizationId,input,date,date);
+    } else await insertSeries(db, organizationId, input, week > today ? week : today);
     await ensureInternalLessonCalendar({ organizationId, throughDate: through, db });
     return { changed: 1 };
   }
@@ -97,8 +102,7 @@ export async function performCalendarAction({ organizationId, action, db = null 
   const handled = new Set();
   let changed = 0;
   for (const row of selected) {
-    if (scope === "future" && !row.series_id && row.date < today) continue;
-    if (scope === "future" && row.series_id && handled.has(row.series_id)) continue;
+    if (["week","future"].includes(scope) && handled.has(row.group_id)) continue;
     const previous = { ...row, week_days: row.series_days || [new Date(`${row.date}T12:00:00Z`).getUTCDay() || 7] };
     let input = null;
     if (!deleting) {
@@ -116,35 +120,45 @@ export async function performCalendarAction({ organizationId, action, db = null 
       await validateService(db,organizationId,input.serviceId,row.service_id);
       await validateLesson(db, organizationId, { client_id: input.clientId, specialist_id: input.specialistId, week_days: input.weekDays }, previous);
     }
-    if (scope === "future" && row.series_id) {
-      const anchors = selected.filter((item) => item.series_id === row.series_id).map((item) => item.date).sort();
-      const cutoff = anchors[0] < today ? today : anchors[0];
-      if (row.series_end && row.series_end < cutoff) fail("SERIES_ENDED");
-      const { rows: affected } = await db.query(`SELECT id,schedule_date::text AS date FROM internal_lesson_occurrences
-        WHERE organization_id = $1 AND series_id = $2 AND schedule_date >= $3::date AND NOT removed FOR UPDATE`,
-        [organizationId, row.series_id, cutoff]);
-      const protectedIds = await completedIds(db, organizationId, affected.map(item => item.id));
-      const pendingIds = affected.filter(item => !protectedIds.has(item.id)).map(item => item.id);
-      const protectedDates = affected.filter(item => protectedIds.has(item.id)).map(item => item.date);
-      await db.query(`UPDATE internal_lessons SET ends_on = LEAST(COALESCE(ends_on,$3::date - 1),$3::date - 1)
-        WHERE organization_id = $1 AND id = $2`, [organizationId, row.series_id, cutoff]);
-      await db.query(`UPDATE internal_lesson_occurrences SET removed = TRUE
-        WHERE organization_id = $1 AND id = ANY($2::integer[])`, [organizationId, pendingIds]);
-      const replacementId = !deleting ? await insertSeries(db, organizationId, input, cutoff, row.series_end) : null;
-      const horizon = row.horizon && row.horizon > through ? row.horizon : through;
-      await ensureInternalLessonCalendar({ organizationId, throughDate: horizon, db });
-      // A retained confirmed occurrence already occupies that series date; do not create a pending duplicate.
-      if (replacementId && protectedDates.length) await db.query(`UPDATE internal_lesson_occurrences SET removed=TRUE
-        WHERE organization_id=$1 AND series_id=$2 AND schedule_date=ANY($3::date[]) AND NOT removed`, [organizationId,replacementId,protectedDates]);
-      // Re-associate preserved completed cards without touching their source IDs, dates or snapshots.
-      if (replacementId) await db.query(`UPDATE internal_lesson_occurrences o SET series_id=$3
-        WHERE o.organization_id=$1 AND o.series_id=$2 AND NOT o.removed AND o.schedule_date >= $4::date
-          AND EXISTS (SELECT 1 FROM internal_lesson_completions j WHERE j.organization_id=o.organization_id
-            AND j.source_lesson_id=o.source_lesson_id AND j.source_client_id=o.client_id
-            AND j.source_specialist_id=o.specialist_id AND j.schedule_date=o.schedule_date AND j.completed)`,
-        [organizationId,row.series_id,replacementId,calendarWeek(cutoff)]);
-      handled.add(row.series_id);
-      changed += pendingIds.length;
+    if (["week","future"].includes(scope)) {
+      const cutoff = week, until = scope === "week" ? through : null;
+      const {rows:rules}=await db.query(`SELECT *,starts_on::text AS start,ends_on::text AS end,generated_until::text AS horizon
+        FROM internal_lessons WHERE organization_id=$1 AND group_id=$2
+          AND (ends_on IS NULL OR ends_on >= $3::date) AND ($4::date IS NULL OR starts_on <= $4::date)
+        ORDER BY id FOR UPDATE`,[organizationId,row.group_id,cutoff,until]);
+      const {rows:affected}=await db.query(`SELECT id,schedule_date::text AS date FROM internal_lesson_occurrences
+        WHERE organization_id=$1 AND group_id=$2 AND NOT removed AND schedule_date >= $3::date
+          AND ($4::date IS NULL OR schedule_date <= $4::date) ORDER BY id FOR UPDATE`,[organizationId,row.group_id,cutoff,until]);
+      const protectedIds=await completedIds(db,organizationId,affected.map(item=>item.id));
+      const pendingIds=affected.filter(item=>!protectedIds.has(item.id)).map(item=>item.id);
+      const protectedDates=affected.filter(item=>protectedIds.has(item.id)).map(item=>item.date);
+      for(const rule of rules) {
+        if(until && (!rule.end || rule.end>until)) {
+          const suffixStart=shiftBotDate(until,1);
+          const suffixId=await insertSeries(db,organizationId,{clientId:rule.client_id,specialistId:rule.specialist_id,
+            serviceId:rule.service_id,weekDays:rule.week_days},suffixStart,rule.end,row.group_id,rule.norm_created_order);
+          await db.query(`UPDATE internal_lessons SET generated_until=$3::date WHERE organization_id=$1 AND id=$2`,
+            [organizationId,suffixId,rule.horizon && rule.horizon>=suffixStart ? rule.horizon : until]);
+          // Keep all future occurrence IDs and journal identities intact for a week-only edit.
+          await db.query(`UPDATE internal_lesson_occurrences SET series_id=$3 WHERE organization_id=$1 AND series_id=$2 AND schedule_date >= $4::date`,
+            [organizationId,rule.id,suffixId,suffixStart]);
+        }
+        await db.query(`UPDATE internal_lessons SET ends_on=LEAST(COALESCE(ends_on,$3::date-1),$3::date-1)
+          WHERE organization_id=$1 AND id=$2`,[organizationId,rule.id,cutoff]);
+      }
+      await db.query(`UPDATE internal_lesson_occurrences SET removed=TRUE WHERE organization_id=$1 AND id=ANY($2::integer[])`,[organizationId,pendingIds]);
+      // A finite group must not overlap a separately created schedule after its known end.
+      const replacementUntil = until || (rules.length && rules.every(rule=>rule.end)
+        ? rules.reduce((max,rule)=>rule.end>max ? rule.end : max,rules[0].end) : null);
+      if (!rules.length && row.series_end && row.series_end<cutoff) fail("SERIES_ENDED");
+      const replacementId=!deleting ? await insertSeries(db,organizationId,input,cutoff,replacementUntil,row.group_id) : null;
+      const horizon=rules.reduce((max,rule)=>rule.horizon && rule.horizon>max ? rule.horizon : max,through);
+      await ensureInternalLessonCalendar({organizationId,throughDate:horizon,db});
+      if(replacementId && protectedDates.length) await db.query(`UPDATE internal_lesson_occurrences SET removed=TRUE
+        WHERE organization_id=$1 AND series_id=$2 AND schedule_date=ANY($3::date[]) AND NOT removed`,[organizationId,replacementId,protectedDates]);
+      if(replacementId && protectedIds.size) await db.query(`UPDATE internal_lesson_occurrences SET series_id=$2
+        WHERE organization_id=$1 AND id=ANY($3::integer[])`,[organizationId,replacementId,[...protectedIds]]);
+      handled.add(row.group_id);changed+=pendingIds.length;
     } else if (deleting) {
       await db.query("UPDATE internal_lesson_occurrences SET removed = TRUE WHERE organization_id = $1 AND id = $2", [organizationId, row.id]);
       changed++;

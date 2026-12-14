@@ -8,7 +8,7 @@ import InternalLessonBulkEditor from "./InternalLessonBulkEditor.jsx";
 import { useI18n } from "../../../i18n/I18nProvider.jsx";
 import { apiFetch, readApiResponseData } from "../../../lib/api.js";
 import { buildExportFilename, exportExcelWorkbook } from "../../../lib/excel-export.js";
-import { changeInternalLessonFilter, getInternalLessonCards, getInternalLessonDaySummary, toggleInternalLessonDay, internalLessonWeek, shiftInternalLessonDate, formatInternalLessonDate, toggleInternalLessonSeriesSelection } from "../internal-lessons.helpers.js";
+import { changeInternalLessonFilter, getInternalLessonCards, getInternalLessonDaySummary, toggleInternalLessonDay, internalLessonWeek, shiftInternalLessonDate, formatInternalLessonDate, toggleInternalLessonSeriesSelection, isSameInternalLessonGroup } from "../internal-lessons.helpers.js";
 import "../../../css/components/internal-lessons.css";
 
 const PLANNER_DAY_LABELS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -17,6 +17,7 @@ const TEXT = {
   uz: {
     cardClickHint: "Bir marta bosish — shu darslarni tanlash. Ikki marta bosish yoki Enter — tahrirlash.",
     normLimit: "norma", normWeek: "bu haftada", normExceeded: "Haftalik norma oshmoqda", normCheckFailed: "Normani tekshirib bo‘lmadi.",
+    theseLessons: "Faqat shu haftadagi darslar", futureWeeks: "Shu va keyingi haftalar",
     single: "Faqat shu dars", future: "Shu va keyingi darslar", scope: "Qo‘llash",
     completedLocked: "Dars belgilangan. Avval jurnaldagi belgini o‘chiring.",
     seriesEnded: "Bu takroriy jadval tugatilgan. Keyingi haftadagi amaldagi darsni tanlang.",
@@ -51,6 +52,7 @@ const TEXT = {
   ru: {
     cardClickHint: "Один щелчок — выбрать связанные занятия. Двойной щелчок или Enter — изменить занятие.",
     normLimit: "норма", normWeek: "за неделю", normExceeded: "Недельная норма превышена", normCheckFailed: "Не удалось проверить норму.",
+    theseLessons: "Только эти занятия", futureWeeks: "Эта и последующие недели",
     single: "Только это занятие", future: "Это и последующие занятия", scope: "Применить",
     completedLocked: "Занятие отмечено. Сначала удалите отметку в журнале.",
     seriesEnded: "Это повторение уже завершено. Выберите актуальное занятие в следующей неделе.",
@@ -106,7 +108,7 @@ function LessonEditor({ form, setForm, options, ui, access, saving, error, weekS
     const timer=setTimeout(()=>{
       request("/norms/preview",{method:"POST",signal:controller.signal,headers:{"Content-Type":"application/json"},body:JSON.stringify({
         clientId:Number(form.clientId),specialistId:Number(form.specialistId),serviceId:Number(form.serviceId),weekDays:form.weekDays,weekStart,
-        ...(form.id?{lessonId:form.id,scope:form.scope}:{})
+        scope:form.scope, ...(form.id?{lessonId:form.id}:{})
       })}).then(data=>{if(!controller.signal.aborted)setNormWarning(data.warning);})
         .catch(()=>{if(!controller.signal.aborted)setNormCheckFailed(true);});
     },200);
@@ -150,15 +152,15 @@ function LessonEditor({ form, setForm, options, ui, access, saving, error, weekS
               disabled={saving || !editable} />
           </div>
         </div>
-        {form.id && form.seriesId && <div className="field internal-lesson-scope"><span>{ui.scope}</span>
+        {(!form.id || (form.seriesId && !form.isSingleLesson)) && <div className="field internal-lesson-scope"><span>{ui.scope}</span>
           <CustomSelect value={form.scope} disabled={saving || form.completed}
-            options={[{ value: "single", label: ui.single }, { value: "future", label: ui.future }]}
-            onChange={(scope) => setForm({ ...form, scope, weekDays: [...(scope === "future" ? form.seriesWeekDays : form.occurrenceDays)] })} />
+            options={[{ value: form.id ? "week" : "single", label: form.id ? ui.theseLessons : ui.single }, { value: "future", label: form.id ? ui.futureWeeks : ui.future }]}
+            onChange={(scope) => setForm({ ...form, scope, weekDays: form.id ? [...form.currentWeekDays] : scope === "single" ? form.weekDays.slice(0,1) : [...form.weekDays] })} />
         </div>}
         <fieldset className="internal-lesson-days" disabled={saving || !(access.update || access.create)}><legend>{ui.days}</legend>
           {days.map((day) => <label key={day} className={`${form.weekDays.includes(day) || form.completedDays.includes(day) ? "is-selected" : ""} ${form.completedDays.includes(day) ? "is-locked" : ""}`}>
             <input type="checkbox" disabled={form.completedDays.includes(day)} checked={form.weekDays.includes(day) || form.completedDays.includes(day)}
-              onChange={() => setForm({ ...form, weekDays: form.id && form.scope === "single" ? form.weekDays.includes(day) ? [] : [day] : toggleInternalLessonDay(form.weekDays, day) })} />
+              onChange={() => setForm({ ...form, weekDays: form.scope === "single" ? form.weekDays.includes(day) ? [] : [day] : toggleInternalLessonDay(form.weekDays, day) })} />
             {ui.dayNames[day]}{options.weekDays.includes(day) ? "" : ` (${ui.closed})`}
           </label>)}
         </fieldset>
@@ -274,14 +276,15 @@ export default function InternalLessonsPanel({ access, onClose, currentUserId = 
   function openEditor(day, item = null) {
     if (!item && !access.create) return;
     setFormError("");
-    const related = item ? items.filter(other => other.id === item.id || (item.seriesId && other.seriesId === item.seriesId && other.clientId === item.clientId && other.specialistId === item.specialistId)) : [];
+    const related = item ? items.filter(other => other.id === item.id || isSameInternalLessonGroup(item, other)) : [];
+    const currentWeekDays = [...new Set(related.flatMap(other => other.weekDays))].sort((a,b)=>a-b);
     const completedDays = [...new Set(related.filter(other => other.completed).flatMap(other => other.weekDays))];
-    setForm({ completedDays, id: item?.id || null, revision: item?.revision, clientId: String(item?.clientId || filter.clientId || ""),
+    setForm({ completedDays, currentWeekDays, id: item?.id || null, revision: item?.revision, clientId: String(item?.clientId || filter.clientId || ""),
       specialistId: String(item?.specialistId || filter.specialistId || ""), serviceId: String(item?.serviceId || ""),
       fixedField: filter.clientId ? "clientId" : "specialistId",
-      weekDays: item ? [...(item.seriesId ? item.seriesWeekDays : item.weekDays)] : [], originalDays: item ? [...new Set([...item.seriesWeekDays, ...completedDays])] : [],
+      weekDays: item ? [...(item.isSingleLesson ? item.weekDays : currentWeekDays)] : [], originalDays: item ? [...new Set([...item.seriesWeekDays, ...completedDays])] : [],
       seriesWeekDays: item ? [...item.seriesWeekDays] : [], occurrenceDays: item ? [...item.weekDays] : [],
-      scheduleDate: item?.scheduleDate, seriesId: item?.seriesId, completed: Boolean(item?.completed), scope: item?.seriesId ? "future" : "single" });
+      isSingleLesson: Boolean(item?.isSingleLesson), scheduleDate: item?.scheduleDate, seriesId: item?.seriesId, completed: Boolean(item?.completed), scope: !item ? "future" : item.isSingleLesson ? "single" : "week" });
   }
 
   async function save(event, forceDelete = false) {
@@ -427,7 +430,6 @@ export default function InternalLessonsPanel({ access, onClose, currentUserId = 
               </small>
             </h4>
             <div className="internal-lesson-slots">{getInternalLessonCards(items, day).map((item, index) => renderCard(item, index, day))}</div>
-            <ActionIconButton label={ui.add} icon="add" className="internal-lesson-add" disabled={!access.create} onClick={() => openEditor(day)} />
           </section>)}
         </div></div>
         {!options.weekDays.length && <p>{ui.noDays}</p>}

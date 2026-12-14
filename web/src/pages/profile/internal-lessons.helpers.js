@@ -1,6 +1,6 @@
 export function getInternalLessonCards(items, day) {
   const lessons = items.filter((item) => item.weekDays.includes(day));
-  return [...lessons, ...Array.from({ length: Math.max(0, 5 - lessons.length) }, () => null)];
+  return [...lessons, null];
 }
 
 export function getInternalLessonDaySummary(items, day) {
@@ -35,9 +35,14 @@ export function formatInternalLessonDate(date, compact = false) {
   return compact ? `${day}.${month}` : `${day}.${month}.${year}`;
 }
 
+export function isSameInternalLessonGroup(left, right) {
+  const group = left.groupId || left.seriesId;
+  return Boolean(group && group === (right.groupId || right.seriesId) && left.clientId === right.clientId && left.specialistId === right.specialistId);
+}
+
 export function toggleInternalLessonSeriesSelection(items, item, selected, multiple = true) {
   const related = items.filter((other) => (other.id === item.id || (
-    item.seriesId && other.seriesId === item.seriesId && other.clientId === item.clientId && other.specialistId === item.specialistId
+    isSameInternalLessonGroup(item, other)
   ))).map((other) => other.id);
   if (!related.length) return selected;
   if (!multiple) return related;

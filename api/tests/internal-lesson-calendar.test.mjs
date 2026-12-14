@@ -47,6 +47,7 @@ async function fixture(t, beforeMigration = null, beforeJournalServiceMigration 
   await db.exec(await readFile(new URL("../database/migrations/20261214_000004_internal_lesson_services.sql", import.meta.url), "utf8"));
   if (beforeJournalServiceMigration) await beforeJournalServiceMigration(db);
   await db.exec(await readFile(new URL("../database/migrations/20261214_000005_internal_journal_services.sql", import.meta.url), "utf8"));
+  await db.exec(await readFile(new URL("../database/migrations/20261214_000006_internal_lesson_groups.sql", import.meta.url), "utf8"));
   return db;
 }
 
@@ -183,7 +184,7 @@ test("bulk series actions deduplicate selected occurrences, preserve old weeks, 
   assert.equal((await list(db)).length,3);
 });
 
-test("single drag moves only its dated occurrence; editing an old series preserves the newer successor's end boundary", async (t) => {
+test("single drag affects one date; future edits replace all subsequent versions in the same lesson group", async (t) => {
   const db = await fixture(t);
   const future=await list(db,nextWeek);
   await action(db,future[0],"move",{fromDay:1,toDay:2});
@@ -193,8 +194,8 @@ test("single drag moves only its dated occurrence; editing an old series preserv
   await action(db,moved,"update",{scope:"future",input:{clientId:1,specialistId:2,weekDays:[2]}});
   const old=(await list(db))[0];
   await action(db,old,"update",{scope:"future",input:{clientId:1,specialistId:2,weekDays:[3]}});
-  assert.deepEqual((await list(db,nextWeek)).map(row=>row.weekDays[0]),[2]);
-  assert.deepEqual((await list(db,shiftBotDate(nextWeek,7))).map(row=>row.weekDays[0]),[2]);
+  assert.deepEqual((await list(db,nextWeek)).map(row=>row.weekDays[0]),[3]);
+  assert.deepEqual((await list(db,shiftBotDate(nextWeek,7))).map(row=>row.weekDays[0]),[3]);
 });
 
 async function assignService(db, serviceId) {
@@ -460,4 +461,65 @@ test("journal migration backfills only services linked to the exact occurrence a
   assert.equal(rows.length,2);assert.equal(rows[0].service_id,2);assert.equal(rows[0].service_name,'Logopedia');
   assert.equal(rows[0].client_name,'Historical child');assert.equal(rows[1].service_id,null);assert.equal(rows[1].service_name,'');
   assert.ok(rows.every(row=>row.completed && row.version===1));
+});
+
+
+test("single creation creates one selected date and never repeats in later weeks",async(t)=>{
+  const db=await fixture(t);
+  await action(db,null,'create',{weekStart:nextWeek,scope:'single',input:{clientId:1,specialistId:2,serviceId:1,weekDays:[3]}});
+  const created=(await list(db,nextWeek)).filter(row=>row.specialistId===2);
+  assert.equal(created.length,1);assert.equal(created[0].scheduleDate,shiftBotDate(nextWeek,2));assert.equal(created[0].isSingleLesson,true);
+  assert.equal((await list(db,shiftBotDate(nextWeek,7))).filter(row=>row.specialistId===2).length,0);
+  await assert.rejects(action(db,null,'create',{scope:'single',input:{clientId:1,specialistId:2,serviceId:1,weekDays:[1,3]}}),/SINGLE_DAY_REQUIRED/);
+  await action(db,created[0],'update',{scope:'single',input:{clientId:1,specialistId:2,serviceId:1,weekDays:[4]}});
+  assert.equal((await list(db,nextWeek)).filter(row=>row.specialistId===2)[0].scheduleDate,shiftBotDate(nextWeek,3));
+});
+
+
+test("week-only edit changes all chosen weekdays, preserves future occurrence IDs, and future mode replaces subsequent weeks",async(t)=>{
+  const db=await fixture(t);await assignService(db,1);
+  const earlier=await list(db),selected=await list(db,nextWeek),later=await list(db,shiftBotDate(nextWeek,7));
+  const snapshots=rows=>rows.map(({id,revision,scheduleDate,specialistId,serviceId,groupId})=>({id,revision,scheduleDate,specialistId,serviceId,groupId}));
+  await action(db,selected[1],'update',{scope:'week',input:{clientId:1,specialistId:2,serviceId:2,weekDays:[2,4,6]}});
+  const changed=await list(db,nextWeek);
+  assert.deepEqual(changed.map(row=>row.weekDays[0]),[2,4,6]);assert.ok(changed.every(row=>row.specialistId===2 && row.serviceId===2));
+  assert.ok(changed.every(row=>row.groupId===selected[0].groupId));
+  assert.deepEqual(snapshots(await list(db)),snapshots(earlier));
+  assert.deepEqual(snapshots(await list(db,shiftBotDate(nextWeek,7))),snapshots(later));
+  const far=await list(db,shiftBotDate(nextWeek,21));
+  assert.deepEqual(far.map(row=>row.weekDays[0]),[1,3,5]);assert.ok(far.every(row=>row.specialistId===1));
+  await action(db,changed[1],'update',{scope:'future',input:{clientId:1,specialistId:2,serviceId:2,weekDays:[1,2,3,4]}});
+  assert.deepEqual((await list(db,nextWeek)).map(row=>row.weekDays[0]),[1,2,3,4]);
+  assert.deepEqual((await list(db,shiftBotDate(nextWeek,7))).map(row=>row.weekDays[0]),[1,2,3,4]);
+  assert.deepEqual((await list(db,shiftBotDate(nextWeek,28))).map(row=>row.weekDays[0]),[1,2,3,4]);
+  assert.deepEqual(snapshots(await list(db)),snapshots(earlier));
+});
+
+test("week-only edits and deletes preserve completed dates and keep subsequent weeks unchanged",async(t)=>{
+  const db=await fixture(t);await assignService(db,1);
+  const rows=await list(db),marked=rows[0],pending=rows[1];
+  const future=await list(db,nextWeek);
+  await setInternalLessonCompletion({organizationId:1,specialistId:1,lessonId:marked.id,expectedClientId:1,date:marked.scheduleDate,completed:true,telegramUserId:10,db});
+  await action(db,pending,'update',{scope:'week',input:{clientId:1,specialistId:1,serviceId:2,weekDays:[1,3,6]}});
+  const current=await list(db);
+  assert.deepEqual(current.map(row=>row.weekDays[0]),[1,3,6]);
+  assert.equal(current.find(row=>row.id===marked.id).completed,true);
+  assert.equal(current.find(row=>row.id===marked.id).serviceId,1);
+  assert.equal(current.filter(row=>row.scheduleDate===marked.scheduleDate).length,1);
+  assert.deepEqual((await list(db,nextWeek)).map(row=>row.id),future.map(row=>row.id));
+  const another=current.find(row=>!row.completed);
+  await action(db,another,'delete',{scope:'week'});
+  assert.deepEqual((await list(db)).map(row=>row.id),[marked.id]);
+  assert.deepEqual((await list(db,nextWeek)).map(row=>row.id),future.map(row=>row.id));
+  assert.deepEqual((await list(db,shiftBotDate(nextWeek,7))).map(row=>row.weekDays[0]),[1,3,5]);
+});
+
+test("week-only changes do not affect independently created lessons for the same child and specialist",async(t)=>{
+  const db=await fixture(t);await assignService(db,1);
+  await action(db,null,'create',{weekStart:nextWeek,input:{clientId:1,specialistId:1,serviceId:1,weekDays:[1,3]}});
+  const rows=await list(db,nextWeek),original=rows.find(row=>row.groupId===1),independent=rows.filter(row=>row.groupId!==1);
+  await action(db,original,'update',{scope:'week',input:{clientId:1,specialistId:2,serviceId:2,weekDays:[2]}});
+  const result=await list(db,nextWeek);
+  assert.deepEqual(result.filter(row=>row.groupId!==1).map(row=>row.id),independent.map(row=>row.id));
+  assert.deepEqual(result.filter(row=>row.groupId===1).map(row=>row.weekDays[0]),[2]);
 });

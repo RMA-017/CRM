@@ -10,11 +10,13 @@ node --env-file=.env scripts/migrate.mjs
 - Previous/next buttons select a dated calendar week. Weekday badges show completed/total for that week. Empty placeholders do not count.
 - The migration snapshots existing weekly rules into the current Tashkent week. It preserves the original journal and its audit events, attaches current-week marks, and does not invent pending schedules for older weeks.
 - `internal_lessons` contains recurring rules with effective start/end dates. `internal_lesson_occurrences` contains dated lessons and name/position snapshots. Week materialization is incremental and idempotent, with an organization lock only when new dates need generation.
-- Creation repeats selected weekdays starting today, or from the selected future week. Calendar requests can look up to two years ahead; export ranges are limited to one year per request.
+- Creating with single scope adds exactly one selected date. Creating with future scope repeats selected weekdays starting today, or from the selected future week. Calendar requests can look up to two years ahead; export ranges are limited to one year per request.
 - Editing/deleting one occurrence affects only that date, including a pending past date. Dragging moves only one occurrence within its week. A move onto another date of the same rule is rejected; an independent extra lesson can be created with +.
-- The editor offers single occurrence or this-and-following scope. Future scope splits the recurring rule at the selected date, never before today, while retaining the old rule's existing end boundary. Earlier dated lessons keep their original identities and snapshots.
-- Single-click selects the recurring group including confirmed cards; double-click opens the editor. Confirmed weekdays are dimmed and disabled. Opening a confirmed card shows no automatic warning; Save/Delete attempts show the localized journal-first alert. Pending recurring cards open in future scope by default; single-occurrence scope remains available.
-- Multi-selection remains available. Bulk actions apply this-and-following scope from the earliest selected date for each recurring rule. Selecting several cards of the same rule does not duplicate the rule. Untouched weekdays remain unchanged. Clearing the last day is rejected; use delete explicitly. Group operations commit together or roll back together.
+- Editing a recurring lesson offers two scopes: only the selected week, or that week and subsequent pending lessons. Both use the selected weekdays; earlier weeks remain unchanged. Confirmed occurrences are retained.
+- Week-only editing creates a bounded override. The unedited future continuation retains its existing occurrence IDs, snapshots, completion marks and norm ordering. New dates beyond the previous generation horizon retain the original future pattern.
+- Logical group IDs connect overrides and continuations, so later future-scope edits affect subsequent versions of the same group. Independently created schedules remain separate, even for the same child and specialist. Finite groups keep their known end boundary.
+- Single-click selects the matching group including confirmed cards; double-click opens its editor. Confirmed weekdays are dimmed and disabled. Save/Delete on a confirmed card shows the localized journal-first alert. Pending recurring cards default to selected-week scope. Single-date lessons retain single-date editing.
+- Multi-selection remains available. Bulk actions apply from the selected week forward and deduplicate logical groups. Clearing the last day is rejected; use delete explicitly. Group operations commit together or roll back together.
 - A completed occurrence has a green edge and cannot be edited, moved, or removed. Both the service and a database trigger enforce this. Remove its journal mark first; it becomes pending and can then be changed. Mixed group operations preserve completed occurrences and update/delete only the pending occurrences. A selection containing only completed occurrences is rejected. Preserved marks keep their original source identity and cannot be duplicated by the replacement rule.
 - Deletions leave internal removed markers to prevent automatic regeneration. They disappear from the schedule and planned export; journal events are retained. Removing a caregiver roster entry stops its recurring rules and removes future pending occurrences while preserving earlier plans and completed occurrences.
 - Excel export asks for a period and exports all planned dated occurrences in it, with date, child ID, child, specialist, position, service and status. The internal journal export remains the factual attendance report.
@@ -37,7 +39,7 @@ labels and the position-display toggle remain unchanged.
 
 Existing lessons intentionally have no service until staff assigns it in the individual
 editor or bulk editor. They remain visible and editable, and are excluded from service
-norms until assigned. Future edits and bulk assignment preserve earlier dated plans;
+norms until assigned. Week and future edits preserve earlier weeks;
 completed lessons retain the existing journal-first protection. Service names are captured
 with the dated occurrence, while counting always uses the service ID.
 
@@ -73,3 +75,9 @@ The journal table and Excel export include Service Name. The filter submits `ser
 list and export share the same service/date/person conditions. Catalog renames and service
 deactivation do not rewrite historical names or prevent filtering those records. The selected
 service's current catalog name is used for its filter option.
+
+## Selected-week editing deployment
+
+Apply `20261214_000006_internal_lesson_groups.sql` with the normal migration command,
+then deploy the matching API and frontend. The migration establishes group identities for
+existing rules and dated occurrences without changing dates, statuses or journal records.

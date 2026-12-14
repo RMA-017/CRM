@@ -39,12 +39,18 @@ test("lesson norm management has its own access while warnings do not require th
   assert.equal(access.hasAppointmentsMenuAccess,true);
 });
 
-test("every day initially has five clickable places and grows beyond five lessons", () => {
-  assert.deepEqual(getInternalLessonCards([], 1), [null, null, null, null, null]);
+test("each day has exactly one empty add slot after its existing lessons", () => {
+  assert.deepEqual(getInternalLessonCards([], 1), [null]);
   const lessons = Array.from({ length: 6 }, (_, i) => ({ id: i + 1, weekDays: [1, 3] }));
-  assert.equal(getInternalLessonCards(lessons, 1).length, 6);
-  assert.equal(getInternalLessonCards(lessons, 2).length, 5);
+  assert.equal(getInternalLessonCards(lessons, 1).length, 7);
+  assert.equal(getInternalLessonCards(lessons, 2).length, 1);
   assert.equal(getInternalLessonCards(lessons.slice(0, 1), 3).filter(Boolean).length, 1);
+  for (const count of [0,1,4,5,6]) {
+    const cards = getInternalLessonCards(lessons.slice(0,count),1);
+    assert.equal(cards.filter(card=>card===null).length,1);
+    assert.equal(cards.at(-1),null);
+    assert.deepEqual(cards.slice(0,-1),lessons.slice(0,count));
+  }
 });
 
 test("weekday progress counts journal marks per lesson while excluding empty slots and other days", () => {

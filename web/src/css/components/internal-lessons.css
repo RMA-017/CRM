@@ -109,7 +109,6 @@
 .internal-lesson-card.is-empty { border: 1px dashed #dce3ed; background: transparent; align-items: center; justify-content: center; padding: 0; text-align: center; color: #a5b4c7; }
 .internal-lesson-card.is-empty > svg { display: block; flex-shrink: 0; }
 .internal-lesson-card:disabled { opacity: .45; cursor: default; }
-.crm-compact-panel .internal-lesson-add { display: flex; margin: 8px auto 0; width: 30px; min-width: 30px; height: 28px; padding: 5px; border-style: dashed; background: transparent; color: #64748b; }
 .internal-lesson-error { color: #b42318; padding: 9px 12px; background: #fff4f2; border: 1px solid #fee4e2; border-radius: 7px; font-size: 12px; line-height: 1.5; }
 .internal-lesson-card:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
 .internal-lesson-hidden { margin-top: 12px; padding: 10px; border: 1px solid #e2e8f0; border-radius: 8px; font-size: 12px; }

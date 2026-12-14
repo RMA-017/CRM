@@ -17,7 +17,6 @@ export default function InternalLessonBulkEditor({ bulk, options, ui, busy, erro
       ...(!deleting && Object.keys(dayChanges).length ? {
         addDays: days.filter((day) => dayChanges[day] === true), removeDays: days.filter((day) => dayChanges[day] === false)
       } : {}) }); }}>
-      <p>{ui.selected}: {bulk.items.length}. {ui.allDaysNotice}</p>
       {!deleting && <>
         <div className="internal-lesson-editor-fields">
         <div className="field"><span>{ui.specialist}</span><CustomSelect value={specialistId} onChange={setSpecialistId}

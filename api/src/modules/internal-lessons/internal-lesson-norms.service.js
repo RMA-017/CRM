@@ -60,34 +60,34 @@ export async function previewLessonNorm({ organizationId, input, db = pool }) {
   await db.query("SELECT materialize_internal_lesson_calendar($1,$2::date)",[organizationId,to]);
   let anchor=null;
   if(input.lessonId) {
-    const {rows}=await db.query(`SELECT o.id,o.series_id,o.schedule_date::text AS date,l.ends_on::text AS until_date
+    const {rows}=await db.query(`SELECT o.id,o.series_id,o.group_id,o.schedule_date::text AS date,l.ends_on::text AS until_date
       FROM internal_lesson_occurrences o LEFT JOIN internal_lessons l ON l.organization_id=o.organization_id AND l.id=o.series_id
       WHERE o.organization_id=$1 AND o.id=$2 AND NOT o.removed`,[organizationId,input.lessonId]);
     anchor=rows[0];
     if(!anchor) fail("LESSON_NOT_FOUND",404);
   }
-  const future=Boolean(anchor?.series_id && input.scope==='future');
-  const start=anchor ? future ? (anchor.date>botToday()?anchor.date:botToday()) : from : botToday();
+  const future=Boolean(anchor?.group_id && ['week','future'].includes(input.scope));
+  const start=anchor ? future ? weekStart(input.weekStart) : from : input.scope === "single" ? from : botToday();
   const protectedDates = new Set();
   if (future) {
     const {rows}=await db.query(`SELECT o.schedule_date::text AS date FROM internal_lesson_occurrences o
-      WHERE o.organization_id=$1 AND o.series_id=$2 AND NOT o.removed AND o.schedule_date BETWEEN $3::date AND $4::date
+      WHERE o.organization_id=$1 AND o.group_id=$2 AND NOT o.removed AND o.schedule_date BETWEEN $3::date AND $4::date
         AND EXISTS (SELECT 1 FROM internal_lesson_completions j WHERE j.organization_id=o.organization_id
           AND j.source_lesson_id=o.source_lesson_id AND j.source_client_id=o.client_id
-          AND j.source_specialist_id=o.specialist_id AND j.schedule_date=o.schedule_date AND j.completed)`, [organizationId,anchor.series_id,start,to]);
+          AND j.source_specialist_id=o.specialist_id AND j.schedule_date=o.schedule_date AND j.completed)`, [organizationId,anchor.group_id,start,to]);
     rows.forEach(row=>protectedDates.add(row.date));
   }
   const {rows:counts}=await db.query(`SELECT COUNT(*)::integer AS total FROM internal_lesson_occurrences o
     WHERE o.organization_id=$1 AND o.client_id=$2 AND o.service_id=$3 AND NOT o.removed
       AND o.schedule_date BETWEEN $4::date AND $5::date
-      AND ($6::integer IS NULL OR NOT (CASE WHEN $7::boolean THEN o.series_id IS NOT DISTINCT FROM $8::integer AND o.schedule_date >= $9::date
+      AND ($6::integer IS NULL OR NOT (CASE WHEN $7::boolean THEN o.group_id IS NOT DISTINCT FROM $8::integer AND o.schedule_date >= $9::date
         AND NOT EXISTS (SELECT 1 FROM internal_lesson_completions j WHERE j.organization_id=o.organization_id
           AND j.source_lesson_id=o.source_lesson_id AND j.source_client_id=o.client_id
           AND j.source_specialist_id=o.specialist_id AND j.schedule_date=o.schedule_date AND j.completed) ELSE o.id=$6 END))`,
-    [organizationId,input.clientId,norm.id,from,to,anchor?.id||null,future,anchor?.series_id||null,start]);
+    [organizationId,input.clientId,norm.id,from,to,anchor?.id||null,future,anchor?.group_id||null,start]);
   const added=input.weekDays.filter(day=>{
     const date=shiftBotDate(from,day-1);
-    return date>=start && !protectedDates.has(date) && (!future || !anchor.until_date || date<=anchor.until_date);
+    return date>=start && !protectedDates.has(date);
   }).length;
   const total=counts[0].total+added;
   return { warning: total>norm.limit ? { service:norm.service,limit:norm.limit,total } : null };
