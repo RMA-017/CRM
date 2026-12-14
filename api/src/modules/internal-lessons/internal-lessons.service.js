@@ -15,7 +15,8 @@ export function normalizeInternalLesson(body) {
   if (!Number.isInteger(body?.specialistId) || body.specialistId <= 0 || body.specialistId > 2147483647) fail("INVALID_SPECIALIST");
   if (!Array.isArray(body?.weekDays) || body.weekDays.length > 7
     || body.weekDays.some((day) => !Number.isInteger(day) || day < 1 || day > 7)) fail("INVALID_DAYS");
-  return { clientId: body.clientId, specialistId: body.specialistId, weekDays: [...new Set(body.weekDays)].sort((a, b) => a - b) };
+  if (body.serviceId != null && (!Number.isInteger(body.serviceId) || body.serviceId <= 0 || body.serviceId > 2147483647)) fail("INVALID_SERVICE");
+  return { ...(body.serviceId !== undefined ? { serviceId: body.serviceId } : {}), clientId: body.clientId, specialistId: body.specialistId, weekDays: [...new Set(body.weekDays)].sort((a, b) => a - b) };
 }
 
 export async function getInternalLessonWeekDays(organizationId, db = pool) {
@@ -45,7 +46,9 @@ export async function getInternalLessonOptions({ organizationId, db = pool }) {
          OR EXISTS (SELECT 1 FROM internal_lesson_occurrences o WHERE o.organization_id = u.organization_id AND o.specialist_id = u.id AND NOT o.removed)
        ) ORDER BY LOWER(COALESCE(NULLIF(TRIM(u.full_name), ''), u.username)), u.id`, [organizationId]
   );
-  return { clients: clients.rows, specialists: specialists.rows, weekDays: await getInternalLessonWeekDays(organizationId, db) };
+  const services = await db.query(`SELECT id,name,is_active AS "isActive" FROM service_catalog
+    WHERE organization_id=$1 ORDER BY LOWER(name),id`, [organizationId]);
+  return { clients: clients.rows, specialists: specialists.rows, services: services.rows, weekDays: await getInternalLessonWeekDays(organizationId, db) };
 }
 
 export async function listInternalLessons({ organizationId, clientId = null, specialistId = null, exportAll = false }) {

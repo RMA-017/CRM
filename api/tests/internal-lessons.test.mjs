@@ -185,20 +185,19 @@ test("bulk delete requires delete permission and action payloads require revisio
   ]) assert.equal((await app.inject({ method: "POST", url: "/api/internal-lessons/actions", payload })).statusCode, 400);
 });
 
-test("create action validates payload and writes only a new schedule in the authenticated organization", async (t) => {
-  const app = await createApp(t, ["appointments.internal-lessons.create"], () => { throw new Error("Unexpected non-transaction query"); });
-  const calls = stubTransaction(t, (sql, params) => {
-    if (sql.includes("SELECT visible_week_days")) return { rows: [{ visible_week_days: [1, 3, 5] }] };
-    if (sql.includes("FROM internal_lesson_clients")) return { rows: [{ client_id: 4 }] };
-    if (sql.includes("FROM users u")) return { rows: [{ id: 8, active: true, role_active: true, specialist: true }] };
-    if (sql.startsWith("INSERT INTO internal_lessons")) return { rows: [{ id: 10, organization_id: 7, client_id: 4, specialist_id: 8, week_days: [1, 3], revision: 1 }] };
-    return { rows: [] };
-  });
+test("legacy rule actions cannot bypass the dated calendar or required service selection", async (t) => {
+  const app = await createApp(t, ["appointments.internal-lessons.create"], () => { throw new Error("No lesson writes expected"); });
   const response = await app.inject({ method: "POST", url: "/api/internal-lessons/actions", payload: { kind: "create", input } });
-  assert.equal(response.statusCode, 200);
-  assert.equal(response.json().changed, 1);
-  assert.deepEqual(response.json(), { changed: 1 });
-  assert.equal(calls.at(-1).sql, "COMMIT");
+  assert.equal(response.statusCode, 409);
+  assert.equal(response.json().message, "CALENDAR_REQUIRED");
+});
+
+test("dated create rejects a missing service at the API boundary", async (t) => {
+  const app = await createApp(t, ["appointments.internal-lessons.create"], () => { throw new Error("No non-transaction writes expected"); });
+  stubTransaction(t, () => ({rows:[]}));
+  const response = await app.inject({method:"POST",url:"/api/internal-lessons/calendar/actions",payload:{kind:"create",weekStart:"2026-12-14",input}});
+  assert.equal(response.statusCode,400);
+  assert.equal(response.json().message,"SERVICE_REQUIRED");
 });
 
 test("removed schedule undo endpoint is unavailable", async (t) => {
@@ -225,15 +224,15 @@ test("schedule readers can preview norms but cannot change organization-wide rul
   assert.equal((await app.inject({method:"GET",url:"/api/internal-lessons/norms"})).statusCode,403);
   assert.equal((await app.inject({method:"PUT",url:"/api/internal-lessons/norms/1",payload:{weeklyLimit:5}})).statusCode,403);
   assert.equal((await app.inject({method:"DELETE",url:"/api/internal-lessons/norms/1"})).statusCode,403);
-  const preview=await app.inject({method:"POST",url:"/api/internal-lessons/norms/preview",payload:{weekStart:"2026-12-14",clientId:4,specialistId:8,weekDays:[1]}});
+  const preview=await app.inject({method:"POST",url:"/api/internal-lessons/norms/preview",payload:{weekStart:"2026-12-14",clientId:4,specialistId:8,serviceId:1,weekDays:[1]}});
   assert.equal(preview.statusCode,200);
   assert.deepEqual(preview.json(),{warning:null});
 });
 
 test("norm management validates integer limits and scopes updates to the authenticated organization",async(t)=>{
   const app=await createApp(t,["appointments.lesson-norms.update"],(sql,params)=>{
-    assert.ok(sql.includes("INSERT INTO internal_lesson_norms"));
-    assert.deepEqual(params,[7,1,5]);return {rows:[{position_id:1}]};
+    assert.ok(sql.includes("INSERT INTO internal_lesson_service_norms"));
+    assert.deepEqual(params,[7,1,5]);return {rows:[{service_id:1}]};
   });
   for(const weeklyLimit of [0,-1,1.5,1001]) {
     assert.equal((await app.inject({method:"PUT",url:"/api/internal-lessons/norms/1",payload:{weeklyLimit}})).statusCode,400);

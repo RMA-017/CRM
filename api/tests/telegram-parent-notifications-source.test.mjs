@@ -496,13 +496,13 @@ test("planner specialist range bulk cancellation groups Telegram parent messages
   );
   assert.match(
     telegramServiceSource,
-    /function isBulkSpecialistCancellationNotification[\s\S]*statusChangedTo === "cancelled"[\s\S]*cancellationScope === "specialist_range"[\s\S]*items\.length > 1/s,
+    /function isBulkSpecialistCancellationNotification[\s\S]*statusChangedTo === "cancelled"[\s\S]*cancellationScope === "specialist_range"[\s\S]*items\.length > 0/s,
     "Telegram service should detect planner specialist range cancellations."
   );
   assert.match(
     telegramServiceSource,
-    /if \(isBulkSpecialistCancellationNotification\([\s\S]*for \(const group of buildClientDeleteGroups\(normalizedItems\)\)[\s\S]*shouldSkipCancelledParentNotification[\s\S]*buildSpecialistLessonsCancelledNotificationMessage[\s\S]*appointmentScheduleId:\s*null/s,
-    "Telegram service should group bulk cancellation messages by child while preserving duplicate-cancel skips."
+    /if \(isBulkSpecialistCancellationNotification\([\s\S]*for \(const group of buildClientDeleteGroups\(normalizedItems\)\)[\s\S]*buildSpecialistLessonsCancelledNotificationMessage[\s\S]*appointmentScheduleId:\s*null/s,
+    "Telegram service should send a grouped bulk cancellation message per child."
   );
 });
 

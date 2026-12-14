@@ -29,6 +29,7 @@ export async function listInternalLessonCalendar({ organizationId, clientId = nu
     o.client_id AS "clientId", o.specialist_id AS "specialistId", o.schedule_date::text AS "scheduleDate",
     ARRAY[EXTRACT(ISODOW FROM o.schedule_date)::smallint] AS "weekDays",
     COALESCE(l.week_days, ARRAY[EXTRACT(ISODOW FROM o.schedule_date)::smallint]) AS "seriesWeekDays",
+    o.service_id AS "serviceId", o.service_name AS "serviceName",
     o.client_name AS "clientName", o.specialist_name AS "specialistName", o.position_name AS "positionName",
     EXISTS (SELECT 1 FROM internal_lesson_completions j WHERE j.organization_id = o.organization_id
       AND j.source_lesson_id = o.source_lesson_id AND j.source_client_id = o.client_id
@@ -43,9 +44,14 @@ export async function listInternalLessonCalendar({ organizationId, clientId = nu
 
 async function insertSeries(db, organizationId, input, start, end = null) {
   const { rows } = await db.query(`INSERT INTO internal_lessons
-    (organization_id,client_id,specialist_id,week_days,starts_on,ends_on) VALUES ($1,$2,$3,$4::smallint[],$5::date,$6::date) RETURNING id`,
-    [organizationId, input.clientId, input.specialistId, input.weekDays, start, end]);
+    (organization_id,client_id,specialist_id,week_days,starts_on,ends_on,service_id) VALUES ($1,$2,$3,$4::smallint[],$5::date,$6::date,$7) RETURNING id`,
+    [organizationId, input.clientId, input.specialistId, input.weekDays, start, end, input.serviceId || null]);
   return rows[0].id;
+}
+async function validateService(db, organizationId, serviceId, previousServiceId = null) {
+  if (!serviceId) return;
+  const { rows } = await db.query(`SELECT id,is_active FROM service_catalog WHERE organization_id=$1 AND id=$2 FOR SHARE`, [organizationId, serviceId]);
+  if (!rows.length || (!rows[0].is_active && serviceId !== previousServiceId)) fail("INVALID_SERVICE",400);
 }
 async function assertPending(db, organizationId, ids) {
   const { rows } = await db.query(`SELECT o.id FROM internal_lesson_occurrences o
@@ -64,6 +70,8 @@ export async function performCalendarAction({ organizationId, action, db = null 
   await ensureInternalLessonCalendar({ organizationId, throughDate: through, db });
   if (action.kind === "create") {
     const input = normalizeInternalLesson(action.input);
+    if (!input.serviceId) fail("SERVICE_REQUIRED",400);
+    await validateService(db,organizationId,input.serviceId);
     await validateLesson(db, organizationId, { client_id: input.clientId, specialist_id: input.specialistId, week_days: input.weekDays });
     await insertSeries(db, organizationId, input, week > today ? week : today);
     await ensureInternalLessonCalendar({ organizationId, throughDate: through, db });
@@ -93,14 +101,16 @@ export async function performCalendarAction({ organizationId, action, db = null 
     if (!deleting) {
       if (action.kind === "move") {
         if (action.fromDay !== (new Date(`${row.date}T12:00:00Z`).getUTCDay() || 7)) fail("DATA_CHANGED");
-        input = { clientId: row.client_id, specialistId: row.specialist_id, weekDays: [action.toDay] };
-      } else if (action.kind === "update") input = normalizeInternalLesson(action.input);
+        input = { clientId: row.client_id, specialistId: row.specialist_id, serviceId: row.service_id, weekDays: [action.toDay] };
+      } else if (action.kind === "update") input = normalizeInternalLesson({ serviceId: row.service_id, ...action.input });
       else {
         const days = [...new Set([...(action.weekDays || previous.week_days), ...(action.addDays || [])])]
           .filter((day) => !action.removeDays?.includes(day)).sort((a, b) => a - b);
-        input = normalizeInternalLesson({ clientId: row.client_id, specialistId: action.specialistId || row.specialist_id, weekDays: days });
-        if (!action.specialistId && !action.weekDays && !action.addDays?.length && !action.removeDays?.length) fail("INVALID_ACTION", 400);
+        input = normalizeInternalLesson({ clientId: row.client_id, specialistId: action.specialistId || row.specialist_id, serviceId: action.serviceId || row.service_id, weekDays: days });
+        if (!action.serviceId && !action.specialistId && !action.weekDays && !action.addDays?.length && !action.removeDays?.length) fail("INVALID_ACTION", 400);
       }
+      if (row.service_id && !input.serviceId) fail("SERVICE_REQUIRED",400);
+      await validateService(db,organizationId,input.serviceId,row.service_id);
       await validateLesson(db, organizationId, { client_id: input.clientId, specialist_id: input.specialistId, week_days: input.weekDays }, previous);
     }
     if (scope === "future" && row.series_id) {
@@ -126,12 +136,12 @@ export async function performCalendarAction({ organizationId, action, db = null 
     } else {
       if (input.weekDays.length !== 1) fail("SINGLE_DAY_REQUIRED", 400);
       const date = shiftBotDate(calendarWeek(row.date), input.weekDays[0] - 1);
-      await db.query(`UPDATE internal_lesson_occurrences o SET client_id = $3, specialist_id = $4, schedule_date = $5::date,
+      await db.query(`UPDATE internal_lesson_occurrences o SET client_id = $3, specialist_id = $4, schedule_date = $5::date, service_id = $6,
         client_name = (SELECT concat_ws(' ', first_name,last_name,middle_name) FROM clients WHERE organization_id = $1 AND id = $3),
         specialist_name = (SELECT COALESCE(NULLIF(TRIM(full_name),''),username) FROM users WHERE organization_id = $1 AND id = $4),
         position_name = COALESCE((SELECT p.label FROM users u LEFT JOIN position_options p ON p.id = u.position_id
           WHERE u.organization_id = $1 AND u.id = $4),'') WHERE o.organization_id = $1 AND o.id = $2`,
-        [organizationId, row.id, input.clientId, input.specialistId, date]);
+        [organizationId, row.id, input.clientId, input.specialistId, date, input.serviceId || null]);
       changed++;
     }
   }

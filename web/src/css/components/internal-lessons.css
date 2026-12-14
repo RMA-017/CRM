@@ -51,8 +51,9 @@
 .crm-compact-panel .internal-lesson-hint, .internal-lesson-dialog .internal-lesson-hint { margin: 6px 0 10px; color: #64748b; font-size: 12px; line-height: 1.5; }
 .crm-compact-panel > h4 { margin: 14px 0 10px; font-size: 13px; font-weight: 600; }
 .internal-lessons-panel > .all-users-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "heading actions" "filters filters"; align-items: center; gap: 7px 14px; margin-bottom: 12px; padding: 8px 12px; border: 1px solid #e2e8f0; border-radius: 10px; background: #f8fafc; }
-.internal-lesson-week-switcher { align-self: end; display: flex; justify-content: center; align-items: center; gap: 6px; min-width: 0; }
-.internal-lesson-week-switcher .header-btn { width: auto; height: 32px; min-height: 32px; padding: 0 10px; white-space: nowrap; }
+.internal-lesson-filters .internal-lesson-week-switcher { align-self: stretch; }
+.internal-lesson-week-range { flex: 1 1 auto; min-width: 0; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.internal-lesson-week-range:hover { color: var(--accent); }
 .internal-lesson-scope { margin: 10px 0; }
 .internal-lesson-day h4 small { font-size: 10px; font-weight: 400; color: #64748b; }
 .internal-lesson-heading { grid-area: heading; min-width: 0; }
@@ -63,10 +64,7 @@
 .internal-lessons-panel .all-users-head-actions .action-icon-button:hover:not(:disabled) { background: #f1f5f9; border-color: #b8c6d8; color: #334155; }
 .internal-lessons-panel .all-users-head-actions .action-icon-button[aria-pressed="true"] { background: #eff6ff; border-color: #bfdbfe; color: #2563eb; }
 .internal-lessons-panel .all-users-head-actions .panel-close-btn { margin-left: 4px; }
-.internal-lesson-filters { grid-area: filters; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: end; gap: 10px; margin: 0; padding-top: 7px; border-top: 1px solid #e8edf4; }
-.internal-lessons-panel .internal-lesson-filters .field { gap: 3px; }
-.internal-lessons-panel .internal-lesson-filters .field > span { font-size: 11px; font-weight: 600; color: #64748b; }
-.internal-lessons-panel .internal-lesson-filters .custom-select-trigger { height: 32px; min-height: 32px; border-radius: 8px; background: #fff; }
+.internal-lesson-filters { grid-area: filters; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: stretch; gap: 5px; margin: 0; padding-top: 7px; border-top: 1px solid #e8edf4; }
 .internal-lesson-grid-scroll { overflow-x: auto; padding-bottom: 8px; scrollbar-width: thin; }
 .internal-lesson-grid { display: grid; grid-template-columns: repeat(var(--internal-days), minmax(140px, 1fr)); gap: 8px; min-width: calc(var(--internal-days) * 148px - 8px); align-items: start; }
 .internal-lesson-day { background: #f8fafc; border: 1px solid #e5ebf3; border-radius: 9px; padding: 8px; }

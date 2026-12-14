@@ -16,7 +16,7 @@ node --env-file=.env scripts/migrate.mjs
 - Multi-selection remains available. Bulk actions apply this-and-following scope from the earliest selected date for each recurring rule. Selecting several cards of the same rule does not duplicate the rule. Untouched weekdays remain unchanged. Clearing the last day is rejected; use delete explicitly. Group operations commit together or roll back together.
 - A completed occurrence has a green edge and cannot be edited, moved, or removed. Both the service and a database trigger enforce this. Remove its journal mark first; it becomes pending and can then be changed. If an affected group contains a completed occurrence, the entire operation is rejected.
 - Deletions leave internal removed markers to prevent automatic regeneration. They disappear from the schedule and planned export; journal events are retained. Removing a caregiver roster entry stops its recurring rules and removes future pending occurrences while preserving earlier plans and completed occurrences.
-- Excel export asks for a period and exports all planned dated occurrences in it, with date, child ID, child, specialist, position and status. The internal journal export remains the factual attendance report.
+- Excel export asks for a period and exports all planned dated occurrences in it, with date, child ID, child, specialist, position, service and status. The internal journal export remains the factual attendance report.
 - School bot menus read dated occurrences. New callback identifiers distinguish occurrences from old recurring-rule IDs; old buttons refresh their screen instead of marking a different occurrence. Historical journal-only entries remain available.
 
 
@@ -24,12 +24,38 @@ The revision counter protects against concurrent edits. Existing read APIs remai
 
 Validation: `pnpm run quality` in `api` and `web`. Calendar tests run the actual migrations, SQL functions and service operations against an isolated PGlite PostgreSQL database without connecting to production.
 
-## Weekly norms
+## Service-based weekly norms
 
-Apply `20261214_000002_internal_lesson_norms.sql` with the same migration command. Appointments → Lesson Norms (`/appointments/lesson-norms`) manages organization-wide per-position weekly limits. Dedicated read/update permissions are granted to active administrator roles by the migration.
+Apply all pending migrations with the command above, including
+`20261214_000004_internal_lesson_services.sql`, before restarting the updated API.
+Deploy the frontend and API together. No import scripts or data reimport are required.
 
-Warnings apply only to the current Tashkent week. All nonremoved pending and completed occurrences for the child and position count together across all specialists, before any UI specialist filter is applied. Only the latest additions above the configured limit receive a 14px warning badge and a tooltip with the position, limit and weekly total. Positions without rules are unchecked. Past/future weeks receive no warning.
+The service selector uses `/services` catalog IDs. A new lesson requires an active service
+from the same organization; the service need not match the specialist's position. Position
+labels and the position-display toggle remain unchanged.
 
-Recurring rule creation order is retained independently of when a future week is materialized. Cards in the same batch use occurrence insertion order; moving a card between weekdays does not make it newer. Changing its position gives it a new order within the new position.
+Existing lessons intentionally have no service until staff assigns it in the individual
+editor or bulk editor. They remain visible and editable, and are excluded from service
+norms until assigned. Future edits and bulk assignment preserve earlier dated plans;
+completed lessons retain the existing journal-first protection. Service names are captured
+with the dated occurrence, while counting always uses the service ID.
 
-The lesson editor debounces an advisory projected-total check. It accounts for the edited card or future series replacement, does not count them twice, and never blocks saving. Changing/deleting norms affects warnings only; it does not change lessons, completion marks or journal history.
+Appointments > Lesson Norms (`/appointments/lesson-norms`) now manages per-service limits.
+Previously entered position norms are retained in the legacy database table for preservation
+but no longer affect warnings. Administrators enter service limits manually. Existing norm
+read/update permissions still apply.
+
+Warnings apply only to the current Tashkent week. Pending and completed occurrences are
+counted per child and service across all specialists, before any specialist filter. Only
+additions above the configured limit receive the 14px warning badge. Services without a
+configured limit and unclassified legacy lessons have no warning. Renaming a service does
+not reset or split its count. Changing a specialist's position has no effect on counts.
+
+The query restricts counting to the displayed children and uses a partial weekly service
+index. Rule creation order and occurrence identity determine which additions exceed the
+limit. Moving between weekdays preserves ordering; changing a card's service gives it a
+new position in the new service group.
+
+The editor debounces an advisory preview; it excludes replaced cards/series and never
+blocks saving for exceeded norms. Excel export includes the service alongside the preserved
+position field. Therapy planner logic is unchanged.

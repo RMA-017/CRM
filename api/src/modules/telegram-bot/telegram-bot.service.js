@@ -1,3 +1,4 @@
+import { fitTelegramCancellationMessage } from "./telegram-cancellation-message.js";
 import { telegramChildName } from "./telegram-child-name.js";
 import pool from "../../config/db.js";
 import { executeTransaction } from "../../lib/db-utils.js";
@@ -3044,11 +3045,11 @@ function isBulkSpecialistCancellationNotification({ eventType, notificationConte
   const statusChangedTo = String(notificationContext?.statusChangedTo || "").trim().toLowerCase();
   const cancellationScope = String(notificationContext?.cancellationScope || "").trim().toLowerCase();
   if (statusChangedTo === "cancelled" && cancellationScope === "client_range"
-    && notificationContext?.bulkClientCancellation === true && items.length > 1) return true;
+    && notificationContext?.bulkClientCancellation === true && items.length > 0) return true;
   return statusChangedTo === "cancelled"
     && cancellationScope === "specialist_range"
     && notificationContext?.bulkSpecialistCancellation === true
-    && items.length > 1;
+    && items.length > 0;
 }
 
 function compareNotificationItemsByDateTime(left, right) {
@@ -3294,11 +3295,13 @@ function buildSpecialistLessonsCancelledNotificationMessage({ settings, parent, 
       lessons
     }
   );
-  return appendRequiredAppointmentParts(message, {
+  const fullMessage = appendRequiredAppointmentParts(message, {
     language,
     serviceName,
     specialistName
   });
+  return fitTelegramCancellationMessage({ message: fullMessage, language,
+    child: getClientName({ ...firstItem, ...parent }), reason, lessons: lessons.split("\n") });
 }
 
 export async function notifyTelegramParentsForAppointmentChange({
@@ -3412,16 +3415,8 @@ export async function notifyTelegramParentsForAppointmentChange({
       for (const group of buildClientDeleteGroups(normalizedItems)) {
         const parents = await getParentsForClient(group.clientId);
         for (const parent of parents) {
-          const parentItems = [];
-          for (const item of group.items) {
-            if (await shouldSkipCancelledParentNotification({ parent, item })) {
-              continue;
-            }
-            parentItems.push(item);
-          }
-          if (parentItems.length === 0) {
-            continue;
-          }
+          // A manager's bulk cancellation is a separate notice, even if the parent declined a reminder.
+          const parentItems = group.items;
           const message = buildSpecialistLessonsCancelledNotificationMessage({
             settings,
             parent,

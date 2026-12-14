@@ -19,8 +19,10 @@ const TEXT = {
     seriesEnded: "Bu takroriy jadval tugatilgan. Keyingi haftadagi amaldagi darsni tanlang.",
     invalidRange: "Sanalarni tekshiring. Eksport davri bir yildan oshmasin; kelgusi sanalar chegarasi ikki yil.",
     period: "Eksport davri", from: "Dan", to: "Gacha", date: "Sana", status: "Holat", todayWeek: "Joriy hafta",
+    clearChild: "Bola tanlovini tozalash", clearSpecialist: "Mutaxassis tanlovini tozalash",
     previousWeek: "Oldingi hafta", nextWeek: "Keyingi hafta",
     showPositions: "Lavozimlarni ko‘rsatish", showNames: "Mutaxassis ismlarini ko‘rsatish",
+    service: "Xizmat turi", chooseService: "Xizmatni tanlang",
     position: "Lavozim",
     selectMode: "Bir nechta darsni tanlash", selected: "Tanlangan darslar", selectAll: "Barchasini tanlash", clearSelection: "Tanlashni tugatish",
     bulkEdit: "Tanlangan darslarni o‘zgartirish", bulkDelete: "Tanlangan darslarni o‘chirish", keepCurrent: "O‘zgartirmaslik",
@@ -38,7 +40,7 @@ const TEXT = {
     hidden: "Sozlamada yopilgan kunlardagi darslar", noDays: "Ish kunlari belgilanmagan.",
     failure: "Amalni bajarib bo‘lmadi.",
     dayNames: { 1: "Dushanba", 2: "Seshanba", 3: "Chorshanba", 4: "Payshanba", 5: "Juma", 6: "Shanba", 7: "Yakshanba" },
-    errors: { INVALID_CLIENT: "Bolani Tarbiyachilar bo‘limidagi ro‘yxatdan tanlang.", INVALID_SPECIALIST: "Faol mutaxassisni tanlang.",
+    errors: { SERVICE_REQUIRED: "Xizmatni tanlang.", INVALID_SERVICE: "Faol xizmatni tanlang.", INVALID_CLIENT: "Bolani Tarbiyachilar bo‘limidagi ro‘yxatdan tanlang.", INVALID_SPECIALIST: "Faol mutaxassisni tanlang.",
       INVALID_DAYS: "Kamida bitta hafta kunini belgilang.", CLOSED_DAY: "Tanlangan kun sozlamada ish kuni sifatida belgilanmagan.",
       LESSON_NOT_FOUND: "Dars topilmadi. Jadvalni yangilang.", MIGRATION_REQUIRED: "Ma’lumotlar bazasi migratsiyasini bajarish kerak.",
       DATA_CHANGED: "Ma’lumotlar o‘zgargan. Jadvalni yangilang.", "Forbidden.": "Bu amal uchun ruxsat yo‘q." }
@@ -51,8 +53,10 @@ const TEXT = {
     seriesEnded: "Это повторение уже завершено. Выберите актуальное занятие в следующей неделе.",
     invalidRange: "Проверьте даты. Период экспорта — не более года; будущие даты — в пределах двух лет.",
     period: "Период экспорта", from: "С", to: "По", date: "Дата", status: "Статус", todayWeek: "Текущая неделя",
+    clearChild: "Сбросить выбор ребёнка", clearSpecialist: "Сбросить выбор специалиста",
     previousWeek: "Предыдущая неделя", nextWeek: "Следующая неделя",
     showPositions: "Показать должности", showNames: "Показать имена специалистов",
+    service: "Услуга", chooseService: "Выберите услугу",
     position: "Должность",
     selectMode: "Выбрать несколько занятий", selected: "Выбрано занятий", selectAll: "Выбрать все", clearSelection: "Завершить выбор",
     bulkEdit: "Изменить выбранные занятия", bulkDelete: "Удалить выбранные занятия", keepCurrent: "Не изменять",
@@ -70,7 +74,7 @@ const TEXT = {
     hidden: "Занятия в днях, закрытых в настройках", noDays: "Рабочие дни не указаны.",
     failure: "Не удалось выполнить действие.",
     dayNames: { 1: "Понедельник", 2: "Вторник", 3: "Среда", 4: "Четверг", 5: "Пятница", 6: "Суббота", 7: "Воскресенье" },
-    errors: { INVALID_CLIENT: "Выберите ребёнка из списка раздела «Воспитатели».", INVALID_SPECIALIST: "Выберите активного специалиста.",
+    errors: { SERVICE_REQUIRED: "Выберите услугу.", INVALID_SERVICE: "Выберите активную услугу.", INVALID_CLIENT: "Выберите ребёнка из списка раздела «Воспитатели».", INVALID_SPECIALIST: "Выберите активного специалиста.",
       INVALID_DAYS: "Выберите хотя бы один день недели.", CLOSED_DAY: "Выбранный день не указан как рабочий в настройках.",
       LESSON_NOT_FOUND: "Занятие не найдено. Обновите расписание.", MIGRATION_REQUIRED: "Необходимо выполнить миграцию базы данных.",
       DATA_CHANGED: "Данные изменились. Обновите расписание.", "Forbidden.": "Нет доступа для этого действия." }
@@ -85,7 +89,7 @@ async function request(path, options = {}) {
 }
 
 function normWarningText(ui, warning) {
-  return `${warning.position}: ${ui.normLimit} ${warning.limit}, ${ui.normWeek} ${warning.total}`;
+  return `${warning.service}: ${ui.normLimit} ${warning.limit}, ${ui.normWeek} ${warning.total}`;
 }
 
 function LessonEditor({ form, setForm, options, ui, access, saving, error, weekStart, onSave, onDelete, onClose }) {
@@ -94,17 +98,17 @@ function LessonEditor({ form, setForm, options, ui, access, saving, error, weekS
   const [normCheckFailed,setNormCheckFailed]=useState(false);
   useEffect(()=>{
     setNormWarning(null);setNormCheckFailed(false);
-    if(!form.clientId || !form.specialistId || !form.weekDays.length || form.completed || weekStart!==internalLessonWeek()) return undefined;
+    if(!form.serviceId || !form.clientId || !form.specialistId || !form.weekDays.length || form.completed || weekStart!==internalLessonWeek()) return undefined;
     const controller=new AbortController();
     const timer=setTimeout(()=>{
       request("/norms/preview",{method:"POST",signal:controller.signal,headers:{"Content-Type":"application/json"},body:JSON.stringify({
-        clientId:Number(form.clientId),specialistId:Number(form.specialistId),weekDays:form.weekDays,weekStart,
+        clientId:Number(form.clientId),specialistId:Number(form.specialistId),serviceId:Number(form.serviceId),weekDays:form.weekDays,weekStart,
         ...(form.id?{lessonId:form.id,scope:form.scope}:{})
       })}).then(data=>{if(!controller.signal.aborted)setNormWarning(data.warning);})
         .catch(()=>{if(!controller.signal.aborted)setNormCheckFailed(true);});
     },200);
     return()=>{clearTimeout(timer);controller.abort();};
-  },[form.clientId,form.specialistId,form.weekDays,form.scope,form.id,form.completed,weekStart]);
+  },[form.serviceId,form.clientId,form.specialistId,form.weekDays,form.scope,form.id,form.completed,weekStart]);
   const titleId = "internalLessonEditorTitle";
   useEffect(() => { dialogRef.current?.showModal(); }, []);
   const editable = !form.completed && (form.id ? access.update : access.create);
@@ -137,6 +141,12 @@ function LessonEditor({ form, setForm, options, ui, access, saving, error, weekS
               placeholder={ui.chooseSpecialist} searchable searchPlaceholder={ui.search} emptyText={ui.noOptions}
               disabled={saving || !editable} />
           </div>}
+          <div className="field"><span>{ui.service}{!form.id ? " *" : ""}</span>
+            <CustomSelect value={form.serviceId} onChange={(serviceId) => setForm({ ...form, serviceId })}
+              options={(options.services || []).filter(s => s.isActive || s.id === Number(form.serviceId)).map(s => ({ value: String(s.id), label: s.name }))}
+              placeholder={ui.chooseService} searchable menuPortal searchPlaceholder={ui.search} emptyText={ui.noOptions}
+              disabled={saving || !editable} />
+          </div>
         </div>
         {form.id && form.seriesId && <div className="field internal-lesson-scope"><span>{ui.scope}</span>
           <CustomSelect value={form.scope} disabled={saving || form.completed}
@@ -164,7 +174,7 @@ function LessonEditor({ form, setForm, options, ui, access, saving, error, weekS
 }
 
 export default function InternalLessonsPanel({ access, onClose }) {
-  const { language } = useI18n();
+  const { language, t } = useI18n();
   const ui = TEXT[language] || TEXT.uz;
   const [options, setOptions] = useState({ clients: [], specialists: [], weekDays: [] });
   const [optionsLoading, setOptionsLoading] = useState(true);
@@ -197,9 +207,9 @@ export default function InternalLessonsPanel({ access, onClose }) {
     try {
       const data = await request(`/calendar/export?${new URLSearchParams({ dateFrom: exportRange.dateFrom, dateTo: exportRange.dateTo })}`);
       exportExcelWorkbook(buildExportFilename("school-kindergarten"), [{ name: ui.title, rows: [
-        [ui.date, "ID", ui.child, ui.specialist, ui.position, ui.status],
+        [ui.date, "ID", ui.child, ui.specialist, ui.position, ui.service, ui.status],
         ...data.items.map((item) => [formatInternalLessonDate(item.scheduleDate), item.clientId, item.clientName,
-          item.specialistName, item.positionName || "", item.completed ? ui.confirmed : ui.pending])
+          item.specialistName, item.positionName || "", item.serviceName || "", item.completed ? ui.confirmed : ui.pending])
       ] }]);
       setExportRange(null);
     } catch (err) { setExportError(errorText(err.message)); }
@@ -257,7 +267,7 @@ export default function InternalLessonsPanel({ access, onClose }) {
     if (!item && !access.create) return;
     setFormError("");
     setForm({ id: item?.id || null, revision: item?.revision, clientId: String(item?.clientId || filter.clientId || ""),
-      specialistId: String(item?.specialistId || filter.specialistId || ""),
+      specialistId: String(item?.specialistId || filter.specialistId || ""), serviceId: String(item?.serviceId || ""),
       fixedField: filter.clientId ? "clientId" : "specialistId",
       weekDays: item ? [...item.weekDays] : [], originalDays: item ? [...item.seriesWeekDays] : [],
       seriesWeekDays: item ? [...item.seriesWeekDays] : [], occurrenceDays: item ? [...item.weekDays] : [],
@@ -272,6 +282,7 @@ export default function InternalLessonsPanel({ access, onClose }) {
     if (!deleting && (!form.clientId || !form.specialistId || !form.weekDays.length)) {
       setFormError(errorText(!form.clientId ? "INVALID_CLIENT" : !form.specialistId ? "INVALID_SPECIALIST" : "INVALID_DAYS")); return;
     }
+    if (!deleting && !form.id && !form.serviceId) { setFormError(errorText("SERVICE_REQUIRED")); return; }
     busyRef.current = true;
     setSaving(true);
     setFormError("");
@@ -279,7 +290,7 @@ export default function InternalLessonsPanel({ access, onClose }) {
       const kind = deleting ? "delete" : form.id ? "update" : "create";
       await request("/calendar/actions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind, weekStart, scope: form.scope,
         ...(form.id ? { items: [{ id: form.id, revision: form.revision }] } : {}),
-        ...(!deleting ? { input: { clientId: Number(form.clientId), specialistId: Number(form.specialistId), weekDays: form.weekDays } } : {}) }) });
+        ...(!deleting ? { input: { clientId: Number(form.clientId), specialistId: Number(form.specialistId), ...(form.serviceId ? { serviceId: Number(form.serviceId) } : {}), weekDays: form.weekDays } } : {}) }) });
       setSelected([]);
       setForm(null);
       setRevision((value) => value + 1);
@@ -344,22 +355,30 @@ export default function InternalLessonsPanel({ access, onClose }) {
     <div className="all-users-head"><div className="internal-lesson-heading"><h3>{ui.title}</h3><p className="internal-lesson-hint">{ui.subtitle}</p></div>
 
     <div className="internal-lesson-filters">
-      <div className="field"><span>{ui.child}</span>
+      <div className="appointment-toolbar-block"><div className="appointment-specialist-control"><span className="appointment-toolbar-label">{ui.child}</span>
+        <div className="appointment-specialist-select-wrap">
         <CustomSelect value={filter.clientId} onChange={(value) => changeFilter("clientId", value)}
           maxVisibleOptions={12}
           options={options.clients.map((c) => ({ value: String(c.id), label: `${c.name} (#${c.id})` }))}
           placeholder={ui.chooseChild} disabled={optionsLoading || Boolean(optionsError)} searchable searchPlaceholder={ui.search} emptyText={ui.noOptions} />
-      </div>
-      <div className="field"><span>{ui.specialist}</span>
+          <button type="button" className="appointment-toolbar-clear-btn" title={ui.clearChild} aria-label={ui.clearChild}
+            disabled={!filter.clientId || saving} onClick={() => changeFilter("clientId", "")}>&times;</button>
+        </div>
+      </div></div>
+      <div className="appointment-toolbar-block"><div className="appointment-specialist-control"><span className="appointment-toolbar-label">{ui.specialist}</span>
+        <div className="appointment-specialist-select-wrap">
         <CustomSelect value={filter.specialistId} onChange={(value) => changeFilter("specialistId", value)}
           maxVisibleOptions={12}
           options={options.specialists.map((s) => ({ value: String(s.id), label: `${s.name}${s.isActive ? "" : ` (${ui.inactive})`}`, endLabel: s.positionName }))}
           placeholder={ui.chooseSpecialist} disabled={optionsLoading || Boolean(optionsError)} searchable searchPlaceholder={ui.search} emptyText={ui.noOptions} />
-      </div>
-    <div className="internal-lesson-week-switcher">
-      <button type="button" className="header-btn" aria-label={ui.previousWeek} disabled={saving} onClick={() => { setWeekStart(shiftInternalLessonDate(weekStart, -7)); setSelected([]); }}>◀</button>
-      <button type="button" className="header-btn" disabled={saving} title={ui.todayWeek} onClick={() => { setWeekStart(internalLessonWeek()); setSelected([]); }}>{formatInternalLessonDate(weekStart)} — {formatInternalLessonDate(weekEnd)}</button>
-      <button type="button" className="header-btn" aria-label={ui.nextWeek} disabled={saving} onClick={() => { setWeekStart(shiftInternalLessonDate(weekStart, 7)); setSelected([]); }}>▶</button>
+          <button type="button" className="appointment-toolbar-clear-btn" title={ui.clearSpecialist} aria-label={ui.clearSpecialist}
+            disabled={!filter.specialistId || saving} onClick={() => changeFilter("specialistId", "")}>&times;</button>
+        </div>
+      </div></div>
+    <div className="appointment-toolbar-block appointment-week-switcher internal-lesson-week-switcher">
+      <button type="button" className="header-btn" aria-label={ui.previousWeek} disabled={saving} onClick={() => { setWeekStart(shiftInternalLessonDate(weekStart, -7)); setSelected([]); }}>{t("planner.previousWeek")}</button>
+      <button type="button" className="appointment-week-range internal-lesson-week-range" disabled={saving} title={ui.todayWeek} onClick={() => { setWeekStart(internalLessonWeek()); setSelected([]); }}>{formatInternalLessonDate(weekStart)} — {formatInternalLessonDate(weekEnd)}</button>
+      <button type="button" className="header-btn" aria-label={ui.nextWeek} disabled={saving} onClick={() => { setWeekStart(shiftInternalLessonDate(weekStart, 7)); setSelected([]); }}>{t("planner.nextWeek")}</button>
     </div>
     </div>
       <div className="all-users-head-actions">

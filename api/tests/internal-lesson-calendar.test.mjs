@@ -18,6 +18,8 @@ async function fixture(t, beforeMigration = null) {
     CREATE TABLE organizations(id INTEGER PRIMARY KEY);
     CREATE TABLE role_options(id INTEGER PRIMARY KEY, label TEXT, is_active BOOLEAN, is_admin BOOLEAN);
     CREATE TABLE position_options(id INTEGER PRIMARY KEY, organization_id INTEGER, label TEXT, is_active BOOLEAN DEFAULT TRUE);
+    CREATE TABLE service_catalog(id INTEGER PRIMARY KEY,organization_id INTEGER,name TEXT,is_active BOOLEAN DEFAULT TRUE,UNIQUE(organization_id,id));
+    INSERT INTO service_catalog(id,organization_id,name) VALUES(1,1,'ABA'),(2,1,'Logopedia'),(3,2,'Other service');
     CREATE TABLE users(id INTEGER PRIMARY KEY, organization_id INTEGER, role_id INTEGER, position_id INTEGER,
       full_name TEXT, username TEXT, is_active BOOLEAN, UNIQUE(organization_id,id));
     CREATE TABLE clients(id INTEGER PRIMARY KEY, organization_id INTEGER, first_name TEXT, last_name TEXT,
@@ -42,6 +44,7 @@ async function fixture(t, beforeMigration = null) {
   await db.exec(await readFile(new URL("../database/migrations/20261214_000001_internal_lesson_calendar.sql", import.meta.url), "utf8"));
   await db.exec(await readFile(new URL("../database/migrations/20261214_000002_internal_lesson_norms.sql", import.meta.url), "utf8"));
   await db.exec(await readFile(new URL("../database/migrations/20261214_000003_sync_internal_lesson_positions.sql", import.meta.url), "utf8"));
+  await db.exec(await readFile(new URL("../database/migrations/20261214_000004_internal_lesson_services.sql", import.meta.url), "utf8"));
   return db;
 }
 
@@ -71,6 +74,7 @@ async function list(db, date = week) {
 async function action(db, row, kind, extra = {}) {
   await db.exec("BEGIN");
   try {
+    if (kind === "create" && extra.input && !Object.hasOwn(extra.input,"serviceId")) extra = { ...extra, input: { ...extra.input, serviceId: 1 } };
     const result = await performCalendarAction({ organizationId: 1, db, action: {
       kind, weekStart: calendarWeek(row?.scheduleDate || week), items: row ? [{ id: row.id, revision: row.revision }] : undefined, ...extra
     } });
@@ -191,11 +195,17 @@ test("single drag moves only its dated occurrence; editing an old series preserv
   assert.deepEqual((await list(db,shiftBotDate(nextWeek,7))).map(row=>row.weekDays[0]),[2]);
 });
 
+async function assignService(db, serviceId) {
+  await db.query("UPDATE internal_lessons SET service_id=$1",[serviceId]);
+  await db.query("UPDATE internal_lesson_occurrences SET service_id=$1",[serviceId]);
+}
+
 test("norms count 5+5 across specialists and flag only the last five, including with a specialist filter", async (t) => {
   const db=await fixture(t, async connection=>connection.exec("UPDATE internal_lessons SET week_days=ARRAY[1,2,3,4,5]::smallint[]"));
-  await saveLessonNorm({organizationId:1,positionId:1,weeklyLimit:5,db});
-  await db.query(`INSERT INTO internal_lessons(organization_id,client_id,specialist_id,week_days,starts_on)
-    VALUES(1,1,2,ARRAY[1,2,3,4,5]::smallint[],$1::date)`,[week]);
+  await assignService(db,1);
+  await saveLessonNorm({organizationId:1,serviceId:1,weeklyLimit:5,db});
+  await db.query(`INSERT INTO internal_lessons(organization_id,client_id,specialist_id,week_days,starts_on,service_id)
+    VALUES(1,1,2,ARRAY[1,2,3,4,5]::smallint[],$1::date,1)`,[week]);
   const all=await list(db);
   assert.equal(all.length,10);
   const marked=all.filter(row=>row.normWarning);
@@ -215,32 +225,34 @@ test("norms count 5+5 across specialists and flag only the last five, including 
   const remaining=await list(db);
   assert.equal(remaining.filter(row=>row.normWarning).length,4);
   assert.ok(remaining.filter(row=>row.normWarning).every(row=>row.normWarning.total===9));
-  await deleteLessonNorm({organizationId:1,positionId:1,db});
+  await deleteLessonNorm({organizationId:1,serviceId:1,db});
   assert.ok((await list(db)).every(row=>!row.normWarning));
 });
 
-test("new earlier-week cards are excess before older later-week cards, and unconfigured positions have no norm",async(t)=>{
+test("new earlier-week cards are excess before older later-week cards, and unconfigured services have no norm",async(t)=>{
   const db=await fixture(t);
-  await saveLessonNorm({organizationId:1,positionId:1,weeklyLimit:3,db});
-  await db.query(`INSERT INTO internal_lessons(organization_id,client_id,specialist_id,week_days,starts_on)
-    VALUES(1,1,2,ARRAY[1]::smallint[],$1::date)`,[week]);
+  await assignService(db,1);
+  await saveLessonNorm({organizationId:1,serviceId:1,weeklyLimit:3,db});
+  await db.query(`INSERT INTO internal_lessons(organization_id,client_id,specialist_id,week_days,starts_on,service_id)
+    VALUES(1,1,2,ARRAY[1]::smallint[],$1::date,1)`,[week]);
   const all=await list(db),warning=all.filter(row=>row.normWarning);
   assert.equal(warning.length,1);
   assert.equal(warning[0].scheduleDate,week);
   assert.equal(warning[0].specialistId,2);
   assert.ok(!all.find(row=>row.scheduleDate===shiftBotDate(week,4)).normWarning);
   await db.exec("INSERT INTO position_options(id,organization_id,label) VALUES(2,1,'ABA'); UPDATE users SET position_id=2 WHERE id=2");
-  await db.query(`INSERT INTO internal_lessons(organization_id,client_id,specialist_id,week_days,starts_on)
-    VALUES(1,1,2,ARRAY[1,2,3,4,5]::smallint[],$1::date)`,[week]);
+  await db.query(`INSERT INTO internal_lessons(organization_id,client_id,specialist_id,week_days,starts_on,service_id)
+    VALUES(1,1,2,ARRAY[1,2,3,4,5]::smallint[],$1::date,2)`,[week]);
   const updated=await list(db);
-  assert.ok(updated.filter(row=>row.positionName==='ABA').every(row=>!row.normWarning));
-  assert.equal(updated.filter(row=>row.normWarning).length,week < botToday() ? 1 : 0);
+  assert.ok(updated.filter(row=>row.serviceId===2).every(row=>!row.normWarning));
+  assert.equal(updated.filter(row=>row.normWarning).length,1);
 });
 
 test("norm preview is advisory, counts other specialists, and excludes the edited occurrence from projected totals",async(t)=>{
   const db=await fixture(t);
-  await saveLessonNorm({organizationId:1,positionId:1,weeklyLimit:3,db});
-  const input={weekStart:week,clientId:1,specialistId:2,weekDays:[new Date(`${botToday()}T12:00:00Z`).getUTCDay() || 7]};
+  await assignService(db,1);
+  await saveLessonNorm({organizationId:1,serviceId:1,weeklyLimit:3,db});
+  const input={weekStart:week,clientId:1,specialistId:2,serviceId:1,weekDays:[new Date(`${botToday()}T12:00:00Z`).getUTCDay() || 7]};
   const result=await previewLessonNorm({organizationId:1,input,db});
   assert.equal(result.warning.total,4);
   assert.equal(result.warning.limit,3);
@@ -251,17 +263,18 @@ test("norm preview is advisory, counts other specialists, and excludes the edite
   await action(db,null,"create",{input:{clientId:1,specialistId:2,weekDays:input.weekDays}});
   assert.equal((await list(db)).length,4);
   assert.equal((await getLessonNorms({organizationId:1,db})).items[0].weeklyLimit,3);
-  await assert.rejects(saveLessonNorm({organizationId:2,positionId:1,weeklyLimit:5,db}),/POSITION_NOT_FOUND/);
-  await assert.rejects(saveLessonNorm({organizationId:1,positionId:1,weeklyLimit:0,db}),/INVALID_NORM/);
+  await assert.rejects(saveLessonNorm({organizationId:2,serviceId:1,weeklyLimit:5,db}),/SERVICE_NOT_FOUND/);
+  await assert.rejects(saveLessonNorm({organizationId:1,serviceId:1,weeklyLimit:0,db}),/INVALID_NORM/);
 });
 
 
-test("staff position updates pending plans and norms but preserves completed and past lessons", async(t)=>{
+test("staff position updates display metadata without changing service norms or completed history", async(t)=>{
   const db=await fixture(t);
   await db.exec("INSERT INTO position_options(id,organization_id,label) VALUES(2,1,'ABA')");
-  await saveLessonNorm({organizationId:1,positionId:2,weeklyLimit:1,db});
+  await assignService(db,1);
+  await saveLessonNorm({organizationId:1,serviceId:1,weeklyLimit:1,db});
   await list(db,nextWeek);
-  await db.query("INSERT INTO internal_lessons(organization_id,client_id,specialist_id,week_days,starts_on) VALUES(1,1,1,ARRAY[1,2,3,4,5,6,7]::smallint[],$1::date)",[botToday()]);
+  await db.query("INSERT INTO internal_lessons(organization_id,client_id,specialist_id,week_days,starts_on,service_id) VALUES(1,1,1,ARRAY[1,2,3,4,5,6,7]::smallint[],$1::date,1)",[botToday()]);
   const marked=(await list(db)).find(row=>row.scheduleDate===botToday());
   await setInternalLessonCompletion({organizationId:1,lessonId:marked.id,specialistId:1,expectedClientId:1,date:marked.scheduleDate,completed:true,telegramUserId:10,db});
   await db.exec("UPDATE users SET position_id=2 WHERE organization_id=1 AND id=1");
@@ -271,6 +284,80 @@ test("staff position updates pending plans and norms but preserves completed and
   const current=await list(db);
   assert.ok(current.filter(row=>row.scheduleDate>=botToday() && row.id!==marked.id).every(row=>row.positionName==='ABA'));
   assert.ok(current.filter(row=>row.scheduleDate<botToday()).every(row=>row.positionName==='Logoped'));
-  assert.equal(current.filter(row=>row.normWarning).length,Math.max(0,current.filter(row=>row.scheduleDate>=botToday() && row.id!==marked.id).length-1));
+  assert.equal(current.filter(row=>row.normWarning).length,Math.max(0,current.length-1));
   assert.ok((await list(db,shiftBotDate(nextWeek,7))).every(row=>row.positionName==='ABA'));
+});
+
+
+test("service migration retains unclassified legacy lessons and starts with empty service norms",async(t)=>{
+  const db=await fixture(t);
+  const original=await list(db);
+  assert.equal(original.length,3);
+  assert.ok(original.every(row=>row.serviceId===null && row.serviceName==='' && !row.normWarning));
+  assert.equal((await getLessonNorms({organizationId:1,db})).items.length,0);
+  await saveLessonNorm({organizationId:1,serviceId:1,weeklyLimit:1,db});
+  assert.ok((await list(db)).every(row=>!row.normWarning));
+  // Legacy pending rows can still be moved or edited before a service is assigned.
+  const row=original[0];
+  await action(db,row,"update",{scope:"single",input:{clientId:1,specialistId:1,weekDays:row.weekDays}});
+  assert.equal((await list(db)).find(item=>item.id===row.id).serviceId,null);
+});
+
+test("new lessons require an active service in the same organization, independently of specialist position",async(t)=>{
+  const db=await fixture(t);
+  const create=serviceId=>performCalendarAction({organizationId:1,db,action:{kind:'create',weekStart:week,input:{clientId:1,specialistId:1,weekDays:[1],serviceId}}});
+  await assert.rejects(create(null),/SERVICE_REQUIRED/);
+  await assert.rejects(create(3),/INVALID_SERVICE/);
+  await assert.rejects(create(999),/INVALID_SERVICE/);
+  await assert.rejects(create('1'),/INVALID_SERVICE/);
+  await db.exec("UPDATE service_catalog SET is_active=FALSE WHERE id=2");
+  await assert.rejects(create(2),/INVALID_SERVICE/);
+  await db.exec("UPDATE service_catalog SET is_active=TRUE WHERE id=2");
+  await create(2);
+  const rows=await list(db);
+  assert.ok(rows.some(row=>row.serviceId===2 && row.serviceName==='Logopedia' && row.positionName==='Logoped'));
+  assert.ok((await list(db,nextWeek)).some(row=>row.serviceId===2));
+});
+
+test("one specialist can teach two services; norms count service IDs and survive service renaming",async(t)=>{
+  const db=await fixture(t);
+  await assignService(db,1);
+  await saveLessonNorm({organizationId:1,serviceId:1,weeklyLimit:2,db});
+  await saveLessonNorm({organizationId:1,serviceId:2,weeklyLimit:1,db});
+  await db.query(`INSERT INTO internal_lessons(organization_id,client_id,specialist_id,week_days,starts_on,service_id)
+    VALUES(1,1,1,ARRAY[1,2,3]::smallint[],$1::date,2)`,[week]);
+  let rows=await list(db);
+  assert.equal(rows.filter(row=>row.serviceId===1 && row.normWarning).length,1);
+  assert.equal(rows.filter(row=>row.serviceId===2 && row.normWarning).length,2);
+  assert.ok(rows.filter(row=>row.normWarning).every(row=>row.normWarning.total===3));
+  await db.exec("UPDATE service_catalog SET name='Speech therapy' WHERE id=2");
+  rows=await list(db);
+  assert.equal(rows.filter(row=>row.serviceId===2 && row.normWarning).length,2);
+  assert.ok(rows.filter(row=>row.serviceId===2 && row.normWarning).every(row=>row.normWarning.service==='Speech therapy'));
+  assert.ok((await getLessonNorms({organizationId:1,db})).items.some(row=>row.serviceId===2 && row.serviceName==='Speech therapy'));
+});
+
+test("bulk service assignment classifies future occurrences without rewriting older planned history",async(t)=>{
+  const db=await fixture(t);
+  const before=await list(db);
+  await action(db,before[0],'bulkUpdate',{scope:'future',items:before.map(row=>({id:row.id,revision:row.revision})),serviceId:1});
+  const rows=await list(db);
+  assert.ok(rows.filter(row=>row.scheduleDate<botToday()).every(row=>row.serviceId===null));
+  assert.ok(rows.filter(row=>row.scheduleDate>=botToday()).every(row=>row.serviceId===1 && row.serviceName==='ABA'));
+  assert.ok((await list(db,nextWeek)).every(row=>row.serviceId===1));
+});
+
+test("single service edits reorder excess cards while completed service snapshots stay protected",async(t)=>{
+  const db=await fixture(t);
+  await assignService(db,1);
+  const row=(await list(db))[0];
+  await action(db,row,'update',{scope:'single',input:{clientId:1,specialistId:1,serviceId:2,weekDays:row.weekDays}});
+  const updated=(await list(db)).find(item=>item.id===row.id);
+  assert.equal(updated.serviceId,2);assert.equal(updated.serviceName,'Logopedia');
+  assert.equal((await list(db)).filter(item=>item.serviceId===1).length,2);
+  await setInternalLessonCompletion({organizationId:1,lessonId:updated.id,specialistId:1,expectedClientId:1,date:updated.scheduleDate,completed:true,telegramUserId:10,db});
+  await assert.rejects(action(db,updated,'update',{scope:'single',input:{clientId:1,specialistId:1,serviceId:1,weekDays:updated.weekDays}}),/LESSON_COMPLETED/);
+  await assert.rejects(db.query('UPDATE internal_lesson_occurrences SET service_id=1 WHERE id=$1',[updated.id]),/LESSON_COMPLETED/);
+  assert.equal((await list(db)).find(item=>item.id===row.id).serviceName,'Logopedia');
+  await assert.rejects(db.exec('DELETE FROM service_catalog WHERE id=2'),/foreign key/);
 });

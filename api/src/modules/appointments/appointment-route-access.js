@@ -147,7 +147,12 @@ export async function notifyAppointmentParentsOnly(access, {
     items,
     actorName: normalizedData.actorFullName || normalizedData.actorFirstName || sourceUsername,
     notificationContext: normalizedData
-  }).catch(() => {});
+  }).catch((error) => {
+    console.error("[appointments] Parent Telegram notification failed", {
+      organizationId, eventType: type, itemCount: items.length,
+      message: String(error?.message || "Unknown delivery error").replace(/bot[0-9]+:[A-Za-z0-9_-]+/g, "bot[redacted]")
+    });
+  });
 }
 
 export function resolveOwnAppointmentSpecialistUserId(access) {

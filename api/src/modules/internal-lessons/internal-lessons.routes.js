@@ -2,14 +2,14 @@ import { findRequester } from "../users/users.service.js";
 import { hasPermission } from "../users/access.service.js";
 import { PERMISSIONS } from "../users/users.constants.js";
 import { deleteInternalLesson, getInternalLessonOptions, listInternalLessons, normalizeInternalLesson, saveInternalLesson } from "./internal-lessons.service.js";
-import { lessonActionPermission, performLessonAction } from "./internal-lesson-actions.service.js";
+import { lessonActionPermission } from "./internal-lesson-actions.service.js";
 import { listInternalLessonCalendar, performCalendarAction } from "./internal-lesson-calendar.service.js";
 import { getLessonNorms, saveLessonNorm, deleteLessonNorm, previewLessonNorm } from "./internal-lesson-norms.service.js";
 
 const positiveId = { type: "integer", minimum: 1, maximum: 2147483647 };
 const params = { type: "object", required: ["id"], properties: { id: positiveId } };
 const body = { type: "object", additionalProperties: false, required: ["clientId", "specialistId", "weekDays"], properties: {
-  clientId: positiveId, specialistId: positiveId,
+  clientId: positiveId, specialistId: positiveId, serviceId: { anyOf: [positiveId, { type: "null" }] },
   weekDays: { type: "array", maxItems: 7, uniqueItems: true, items: { type: "integer", minimum: 1, maximum: 7 } }
 } };
 
@@ -41,11 +41,11 @@ export default async function internalLessonsRoutes(fastify) {
   const date = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" };
   fastify.get("/norms", { config }, handler(PERMISSIONS.LESSON_NORMS_READ, (req) => getLessonNorms({ organizationId:req.authContext.organizationId })));
   fastify.put("/norms/:id", { config, schema:{params,body:{type:"object",additionalProperties:false,required:["weeklyLimit"],properties:{weeklyLimit:{type:"integer",minimum:1,maximum:1000}}}} },
-    handler(PERMISSIONS.LESSON_NORMS_UPDATE, req=>saveLessonNorm({organizationId:req.authContext.organizationId,positionId:req.params.id,weeklyLimit:req.body.weeklyLimit})));
+    handler(PERMISSIONS.LESSON_NORMS_UPDATE, req=>saveLessonNorm({organizationId:req.authContext.organizationId,serviceId:req.params.id,weeklyLimit:req.body.weeklyLimit})));
   fastify.delete("/norms/:id", { config, schema:{params} }, handler(PERMISSIONS.LESSON_NORMS_UPDATE,
-    req=>deleteLessonNorm({organizationId:req.authContext.organizationId,positionId:req.params.id})));
+    req=>deleteLessonNorm({organizationId:req.authContext.organizationId,serviceId:req.params.id})));
   fastify.post("/norms/preview", {config,schema:{body:{type:"object",additionalProperties:false,
-    required:["clientId","specialistId","weekDays","weekStart"],properties:{clientId:positiveId,specialistId:positiveId,
+    required:["clientId","specialistId","serviceId","weekDays","weekStart"],properties:{clientId:positiveId,specialistId:positiveId,serviceId:positiveId,
       weekDays:days,weekStart:date,lessonId:positiveId,scope:{enum:["single","future"]}}}}},
     handler(PERMISSIONS.INTERNAL_LESSONS_READ,req=>previewLessonNorm({organizationId:req.authContext.organizationId,input:req.body})));
   const calendarQuery = { type: "object", additionalProperties: false, properties: {
@@ -61,7 +61,7 @@ export default async function internalLessonsRoutes(fastify) {
       scope: { enum: ["single", "future"] }, input: body,
       items: { type: "array", minItems: 1, maxItems: 1000, items: { type: "object", additionalProperties: false,
         required: ["id", "revision"], properties: { id: positiveId, revision: positiveId } } },
-      fromDay: days.items, toDay: days.items, specialistId: positiveId, weekDays: days,
+      fromDay: days.items, toDay: days.items, specialistId: positiveId, serviceId: positiveId, weekDays: days,
       addDays: { ...days, minItems: 0 }, removeDays: { ...days, minItems: 0 }
     }, allOf: [
       { if: { properties: { kind: { const: "create" } } }, then: { required: ["input"] }, else: { required: ["items"] } },
@@ -75,7 +75,7 @@ export default async function internalLessonsRoutes(fastify) {
     type: "object", additionalProperties: false, required: ["kind"],
     properties: { kind: { enum: ["create", "update", "delete", "move", "bulkUpdate", "bulkDelete"] }, input: body,
       items: { type: "array", minItems: 1, maxItems: 1000, items: { type: "object", additionalProperties: false, required: ["id", "revision"], properties: { id: positiveId, revision: positiveId } } },
-      fromDay: days.items, toDay: days.items, specialistId: positiveId, weekDays: days,
+      fromDay: days.items, toDay: days.items, specialistId: positiveId, serviceId: positiveId, weekDays: days,
       addDays: { ...days, minItems: 0 }, removeDays: { ...days, minItems: 0 } },
     allOf: [
       { if: { properties: { kind: { const: "create" } } }, then: { required: ["input"] }, else: { required: ["items"] } },
@@ -83,8 +83,9 @@ export default async function internalLessonsRoutes(fastify) {
       { if: { properties: { kind: { const: "move" } } }, then: { required: ["fromDay", "toDay"] } },
       { if: { properties: { kind: { enum: ["update", "delete", "move"] } } }, then: { properties: { items: { type: "array", maxItems: 1 } } } }
     ]
-  } } }, async (request, reply) => handler(lessonActionPermission(request.body.kind), (req) =>
-    performLessonAction({ organizationId: req.authContext.organizationId, action: req.body }))(request, reply));
+  } } }, async (request, reply) => handler(lessonActionPermission(request.body.kind), async () => {
+    throw Object.assign(new Error("CALENDAR_REQUIRED"), { statusCode:409 });
+  })(request, reply));
   fastify.get("/export", { config }, handler(PERMISSIONS.INTERNAL_LESSONS_READ, (request) =>
     listInternalLessons({ organizationId: request.authContext.organizationId, exportAll: true })));
   fastify.get("/options", { config }, handler(PERMISSIONS.INTERNAL_LESSONS_READ, async (request) =>
@@ -93,8 +94,8 @@ export default async function internalLessonsRoutes(fastify) {
     properties: { clientId: positiveId, specialistId: positiveId } } } }, handler(PERMISSIONS.INTERNAL_LESSONS_READ, async (request) =>
     listInternalLessons({ organizationId: request.authContext.organizationId, clientId: request.query.clientId || null, specialistId: request.query.specialistId || null })));
   fastify.post("/", { config, schema: { body } }, handler(PERMISSIONS.INTERNAL_LESSONS_CREATE, async (request, reply) => {
-    const item = await saveInternalLesson({ organizationId: request.authContext.organizationId, input: normalizeInternalLesson(request.body) });
-    return reply.status(201).send({ item });
+    const result = await performCalendarAction({ organizationId: request.authContext.organizationId, action: { kind: "create", input: request.body } });
+    return reply.status(201).send(result);
   }));
   fastify.put("/:id", { config, schema: { params, body } }, async (request, reply) => {
     const deleting = Array.isArray(request.body?.weekDays) && request.body.weekDays.length === 0;

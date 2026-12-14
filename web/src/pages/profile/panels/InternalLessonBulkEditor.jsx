@@ -5,12 +5,14 @@ import ActionIconButton from "../../../components/ActionIconButton.jsx";
 
 export default function InternalLessonBulkEditor({ bulk, options, ui, busy, error, onClose, onSave }) {
   const [specialistId, setSpecialistId] = useState("");
+  const [serviceId, setServiceId] = useState("");
   const [dayChanges, setDayChanges] = useState({});
   const lessons = bulk.lessons || [];
   const days = [...new Set([...options.weekDays, ...lessons.flatMap((lesson) => lesson.weekDays)])].sort((a, b) => a - b);
   const deleting = bulk.kind === "bulkDelete";
   return <CompactDialog title={deleting ? ui.bulkDelete : ui.bulkEdit} closeLabel={ui.close} busy={busy} onClose={onClose}>
     <form onSubmit={(event) => { event.preventDefault(); onSave({ kind: bulk.kind, items: bulk.items, scope: "future",
+      ...(!deleting && serviceId ? { serviceId: Number(serviceId) } : {}),
       ...(!deleting && specialistId ? { specialistId: Number(specialistId) } : {}),
       ...(!deleting && Object.keys(dayChanges).length ? {
         addDays: days.filter((day) => dayChanges[day] === true), removeDays: days.filter((day) => dayChanges[day] === false)
@@ -20,6 +22,10 @@ export default function InternalLessonBulkEditor({ bulk, options, ui, busy, erro
         <div className="field"><span>{ui.specialist}</span><CustomSelect value={specialistId} onChange={setSpecialistId}
           disabled={busy} searchable menuPortal maxVisibleOptions={10} placeholder={ui.keepCurrent} searchPlaceholder={ui.search}
           options={[{ value: "", label: ui.keepCurrent }, ...options.specialists.filter((s) => s.isActive).map((s) => ({ value: String(s.id), label: s.name, endLabel: s.positionName }))]} />
+        </div>
+        <div className="field"><span>{ui.service}</span><CustomSelect value={serviceId} onChange={setServiceId}
+          disabled={busy} searchable menuPortal maxVisibleOptions={10} placeholder={ui.keepCurrent} searchPlaceholder={ui.search}
+          options={[{ value: "", label: ui.keepCurrent }, ...(options.services || []).filter(s => s.isActive).map(s => ({ value: String(s.id), label: s.name }))]} />
         </div>
         <fieldset className="internal-lesson-days" disabled={busy}><legend>{ui.days}</legend>
           {days.map((day) => {
@@ -37,7 +43,7 @@ export default function InternalLessonBulkEditor({ bulk, options, ui, busy, erro
       </>}
       {error && <p role="alert" className="internal-lesson-error">{error}</p>}
       <div className="internal-lesson-editor-actions"><ActionIconButton type="submit" className="btn" label={deleting ? ui.remove : ui.save}
-        icon={deleting ? "remove" : "save"} disabled={busy || (!deleting && !specialistId && !Object.keys(dayChanges).length)} /></div>
+        icon={deleting ? "remove" : "save"} disabled={busy || (!deleting && !serviceId && !specialistId && !Object.keys(dayChanges).length)} /></div>
     </form>
   </CompactDialog>;
 }
