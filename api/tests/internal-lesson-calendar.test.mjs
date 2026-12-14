@@ -6,6 +6,7 @@ import { listInternalLessonCalendar, performCalendarAction, calendarWeek } from 
 import { setInternalLessonCompletion, undoHistoricalInternalLesson, listInternalLessonJournal, getInternalJournalOptions } from "../src/modules/internal-lessons/internal-lesson-journal.service.js";
 import { deleteCaregiver } from "../src/modules/caregivers/caregivers.service.js";
 import pool from "../src/config/db.js";
+import {runCaregiverLessonNotificationSweep,queueCaregiverLessonChanges} from "../src/modules/telegram-bot/telegram-caregiver-lessons.service.js";
 import { saveLessonNorm, deleteLessonNorm, getLessonNorms, previewLessonNorm } from "../src/modules/internal-lessons/internal-lesson-norms.service.js";
 import { botToday, shiftBotDate } from "../src/modules/telegram-bot/telegram-calendar.js";
 
@@ -15,7 +16,7 @@ async function fixture(t, beforeMigration = null, beforeJournalServiceMigration 
   const db = new PGlite();
   t.after(() => db.close());
   await db.exec(`
-    CREATE TABLE organizations(id INTEGER PRIMARY KEY);
+    CREATE TABLE organizations(id INTEGER PRIMARY KEY,is_active BOOLEAN DEFAULT TRUE);
     CREATE TABLE role_options(id INTEGER PRIMARY KEY, label TEXT, is_active BOOLEAN, is_admin BOOLEAN);
     CREATE TABLE position_options(id INTEGER PRIMARY KEY, organization_id INTEGER, label TEXT, is_active BOOLEAN DEFAULT TRUE);
     CREATE TABLE service_catalog(id INTEGER PRIMARY KEY,organization_id INTEGER,name TEXT,is_active BOOLEAN DEFAULT TRUE,UNIQUE(organization_id,id));
@@ -27,7 +28,7 @@ async function fixture(t, beforeMigration = null, beforeJournalServiceMigration 
     CREATE TABLE permissions(id SERIAL PRIMARY KEY, code TEXT UNIQUE, label TEXT, sort_order INTEGER, is_active BOOLEAN);
     CREATE TABLE role_permissions(role_id INTEGER, permission_id INTEGER, UNIQUE(role_id,permission_id));
     CREATE TABLE appointment_settings(organization_id INTEGER, visible_week_days SMALLINT[]);
-    INSERT INTO organizations VALUES (1),(2);
+    INSERT INTO organizations(id) VALUES (1),(2);
     INSERT INTO role_options VALUES (1,'Specialist',TRUE,FALSE);
     INSERT INTO position_options(id,organization_id,label) VALUES (1,1,'Logoped');
     INSERT INTO users VALUES (1,1,1,1,'First Specialist','first',TRUE),(2,1,1,1,'Second Specialist','second',TRUE),(3,2,1,NULL,'Other Org','other',TRUE);
@@ -48,6 +49,12 @@ async function fixture(t, beforeMigration = null, beforeJournalServiceMigration 
   if (beforeJournalServiceMigration) await beforeJournalServiceMigration(db);
   await db.exec(await readFile(new URL("../database/migrations/20261214_000005_internal_journal_services.sql", import.meta.url), "utf8"));
   await db.exec(await readFile(new URL("../database/migrations/20261214_000006_internal_lesson_groups.sql", import.meta.url), "utf8"));
+  await db.exec(`CREATE TABLE telegram_bot_sessions(organization_id INTEGER,telegram_user_id BIGINT,chat_id BIGINT,
+    language TEXT DEFAULT 'ru',contacts JSONB DEFAULT '{}'::jsonb,view JSONB DEFAULT '{}'::jsonb,PRIMARY KEY(organization_id,telegram_user_id));
+    CREATE TABLE telegram_bot_settings(organization_id INTEGER,bot_token TEXT,is_active BOOLEAN DEFAULT TRUE);`);
+  const phoneMigration=await readFile(new URL('../database/migrations/20261024_000001_telegram_specialist_notifications.sql',import.meta.url),'utf8');
+  await db.exec(phoneMigration.slice(phoneMigration.indexOf('CREATE FUNCTION telegram_notification_phone'),phoneMigration.indexOf('CREATE INDEX idx_users_telegram_notification_phone')));
+  await db.exec(await readFile(new URL('../database/migrations/20261214_000007_caregiver_lesson_notifications.sql',import.meta.url),'utf8'));
   return db;
 }
 
@@ -438,6 +445,7 @@ test("journal service snapshots filter and export identically and survive catalo
   await setInternalLessonCompletion({organizationId:1,specialistId:1,lessonId:classified.id,expectedClientId:1,date,completed:true,telegramUserId:10,db});
   assert.equal((await listInternalLessonJournal(filters)).items[0].serviceName,'ABA');
   await undoHistoricalInternalLesson({organizationId:1,specialistId:1,completionId:marked.id,date,telegramUserId:10,db});
+  assert.equal((await listInternalLessonJournal(filters)).items.length,0);
   await action(db,classified,'update',{scope:'single',input:{clientId:1,specialistId:1,serviceId:2,weekDays:[dow]}});
   await setInternalLessonCompletion({organizationId:1,specialistId:1,lessonId:classified.id,expectedClientId:1,date,completed:true,telegramUserId:10,db});
   const remark=await listInternalLessonJournal({...filters,serviceId:2});
@@ -522,4 +530,82 @@ test("week-only changes do not affect independently created lessons for the same
   const result=await list(db,nextWeek);
   assert.deepEqual(result.filter(row=>row.groupId!==1).map(row=>row.id),independent.map(row=>row.id));
   assert.deepEqual(result.filter(row=>row.groupId===1).map(row=>row.weekDays[0]),[2]);
+});
+
+
+async function caregiverNotificationAccounts(db) {
+  await db.exec(`INSERT INTO caregivers(organization_id,full_name,phone_number,phone_digits) VALUES
+    (1,'Own Caregiver','+998901234567','998901234567'),(2,'Other Caregiver','+998901234567','998901234567');
+    INSERT INTO caregiver_clients(organization_id,caregiver_id,client_id) VALUES(1,1,1),(2,2,2);
+    INSERT INTO telegram_bot_settings VALUES(1,'test-token',TRUE),(2,'other-test-token',TRUE);
+    INSERT INTO telegram_bot_sessions(organization_id,telegram_user_id,chat_id,language,contacts,view) VALUES
+      (1,101,101,'uz','{"caregiver":"+998901234567"}','{}'),
+      (1,102,102,'ru','{"caregiver":"+998909999999"}','{}'),
+      (1,103,103,'ru','{"caregiver":"+998901234567"}','{"stopped":true}'),
+      (1,104,-104,'ru','{"caregiver":"+998901234567"}','{}'),
+      (1,105,105,'ru','{"specialist":"+998901234567"}','{}'),
+      (2,201,201,'ru','{"caregiver":"+998901234567"}','{}');`);
+}
+
+test("caregiver outbox groups weekdays, targets only assigned verified accounts, and ignores edits and moves",async(t)=>{
+  const db=await fixture(t);await caregiverNotificationAccounts(db);
+  await action(db,null,'create',{weekStart:nextWeek,input:{clientId:1,specialistId:1,serviceId:1,weekDays:[1,3,5]}});
+  let deliveries=(await db.query('SELECT * FROM telegram_caregiver_lesson_deliveries ORDER BY id')).rows;
+  assert.equal(deliveries.length,1);assert.equal(String(deliveries[0].telegram_user_id),'101');
+  assert.equal(deliveries[0].event_type,'created');assert.deepEqual(deliveries[0].payload.weekDays,[1,3,5]);
+  assert.equal(deliveries[0].payload.childName,'Child Surname Middle');assert.equal(deliveries[0].payload.specialistName,'First Specialist');
+  assert.equal(deliveries[0].payload.serviceName,'ABA');
+  await list(db,shiftBotDate(nextWeek,21));
+  assert.equal((await db.query('SELECT COUNT(*)::integer AS n FROM telegram_caregiver_lesson_deliveries')).rows[0].n,1);
+  const created=(await list(db,nextWeek)).find(row=>row.serviceId===1);
+  await action(db,created,'update',{scope:'week',input:{clientId:1,specialistId:1,serviceId:2,weekDays:[1,4]}});
+  const edited=(await list(db,nextWeek)).find(row=>row.groupId===created.groupId && row.serviceId===2);
+  await action(db,edited,'move',{fromDay:1,toDay:2});
+  assert.equal((await db.query('SELECT COUNT(*)::integer AS n FROM telegram_caregiver_lesson_deliveries')).rows[0].n,1);
+  const moved=(await list(db,nextWeek)).find(row=>row.id===edited.id);
+  await action(db,moved,'delete',{scope:'week'});
+  deliveries=(await db.query('SELECT * FROM telegram_caregiver_lesson_deliveries ORDER BY id')).rows;
+  assert.equal(deliveries.length,2);assert.equal(deliveries[1].event_type,'deleted');
+  assert.deepEqual(deliveries[1].payload.weekDays,[2,4]);assert.equal(deliveries[1].payload.serviceName,'Logopedia');
+  const sent=[];
+  await runCaregiverLessonNotificationSweep({db,send:async item=>sent.push(item)});
+  assert.equal(sent.length,1);assert.ok(sent[0].message.includes('Dars yaratildi'));
+  await runCaregiverLessonNotificationSweep({db,send:async item=>sent.push(item)});
+  assert.equal(sent.length,2);assert.ok(sent[1].message.includes('Logopedia'));
+  assert.ok(sent.every(item=>String(item.chat_id)==='101'));
+});
+
+test("caregiver delivery is transactional and deduplicated, and rechecks stop/revoked access before sending",async(t)=>{
+  const db=await fixture(t);await caregiverNotificationAccounts(db);
+  const count=async table=>(await db.query(`SELECT COUNT(*)::integer AS n FROM ${table}`)).rows[0].n;
+  const before=await count('internal_lessons');
+  await db.exec(`CREATE FUNCTION fail_caregiver_queue() RETURNS TRIGGER LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'QUEUE_FAILURE'; END; $$;
+    CREATE TRIGGER fail_caregiver_queue BEFORE INSERT ON telegram_caregiver_lesson_deliveries FOR EACH ROW EXECUTE FUNCTION fail_caregiver_queue();`);
+  await assert.rejects(action(db,null,'create',{weekStart:nextWeek,input:{clientId:1,specialistId:1,serviceId:1,weekDays:[1]}}),/QUEUE_FAILURE/);
+  assert.equal(await count('internal_lessons'),before);assert.equal(await count('telegram_caregiver_lesson_deliveries'),0);
+  await db.exec('DROP TRIGGER fail_caregiver_queue ON telegram_caregiver_lesson_deliveries');
+  const args={organizationId:1,eventType:'created',operationId:'00000000-0000-4000-8000-000000000001',db,
+    details:[{clientId:1,specialistId:1,serviceId:1,weekDays:[1,3],dateFrom:nextWeek,dateTo:null}]};
+  await queueCaregiverLessonChanges(args);await queueCaregiverLessonChanges(args);
+  assert.equal(await count('telegram_caregiver_lesson_deliveries'),1);
+  await db.exec(`UPDATE telegram_bot_sessions SET view='{"stopped":true}' WHERE organization_id=1 AND telegram_user_id=101`);
+  let sends=0;await runCaregiverLessonNotificationSweep({db,send:async()=>{sends++;}});
+  assert.equal(sends,0);assert.equal((await db.query('SELECT status FROM telegram_caregiver_lesson_deliveries')).rows[0].status,'skipped');
+  await db.exec(`UPDATE telegram_bot_sessions SET view='{}' WHERE organization_id=1 AND telegram_user_id=101`);
+  await queueCaregiverLessonChanges({...args,operationId:'00000000-0000-4000-8000-000000000002'});
+  await db.exec('DELETE FROM caregiver_clients WHERE organization_id=1 AND client_id=1');
+  await runCaregiverLessonNotificationSweep({db,send:async()=>{sends++;}});
+  assert.equal(sends,0);assert.ok((await db.query('SELECT status FROM telegram_caregiver_lesson_deliveries')).rows.every(row=>row.status==='skipped'));
+});
+
+
+test("caregiver deletion notice excludes completed weekdays and contains only removed pending lessons",async(t)=>{
+  const db=await fixture(t);await assignService(db,1);await caregiverNotificationAccounts(db);
+  const rows=await list(db),marked=rows[0];
+  await setInternalLessonCompletion({organizationId:1,specialistId:1,lessonId:marked.id,expectedClientId:1,date:marked.scheduleDate,completed:true,telegramUserId:10,db});
+  await action(db,rows[1],'delete',{scope:'week'});
+  const deliveries=(await db.query('SELECT * FROM telegram_caregiver_lesson_deliveries')).rows;
+  assert.equal(deliveries.length,1);assert.equal(deliveries[0].event_type,'deleted');
+  assert.deepEqual(deliveries[0].payload.weekDays,[3,5]);assert.equal(deliveries[0].payload.serviceName,'ABA');
+  assert.equal((await list(db))[0].completed,true);
 });

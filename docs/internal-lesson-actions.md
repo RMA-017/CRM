@@ -81,3 +81,25 @@ service's current catalog name is used for its filter option.
 Apply `20261214_000006_internal_lesson_groups.sql` with the normal migration command,
 then deploy the matching API and frontend. The migration establishes group identities for
 existing rules and dated occurrences without changing dates, statuses or journal records.
+
+## Caregiver Telegram notices
+
+Apply `20261214_000007_caregiver_lesson_notifications.sql` and restart the API.
+Explicit school lesson creation and deletion enqueue caregiver notices in the same transaction
+as the schedule change. Edits, moves, automatic week generation and internal version replacement
+never enqueue notices. Weekdays for a single child/specialist/service in one operation are
+grouped into one message per verified Telegram account. Retained completed occurrences are
+excluded from deletion details. Unmaterialized future recurrence dates are included when a
+future rule is deleted.
+
+The compact message has five lines: created/deleted, date period, specialist, service and weekdays. Child identity stays in the internal payload for recipient routing but is omitted from the message.
+The account's current bot language selects Russian or Uzbek. Accounts must have a verified
+caregiver contact matching an active caregiver assigned to that child in the same organization.
+Recipients are rechecked immediately before sending, including private-chat ownership, /stop,
+phone changes, reassignment and bot/organization activity.
+
+The standalone-message worker polls every three seconds, processes up to four deliveries
+concurrently, retries transient/rate-limit errors, and marks revoked recipients as skipped.
+It does not edit inline menus. Outbox operation/group/account uniqueness prevents ordinary
+queue duplication. As with Telegram's other sends, an ambiguous network result after delivery
+can still be retried; exactly-once external delivery is not guaranteed.

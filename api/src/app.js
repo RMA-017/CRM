@@ -1,3 +1,4 @@
+import { startCaregiverLessonNotificationWorker } from "./modules/telegram-bot/telegram-caregiver-lessons.service.js";
 import Fastify from "fastify";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -247,6 +248,8 @@ export async function buildApp() {
   });
 
   const stopTelegramReminderWorker = startTelegramReminderWorker({ logger: app.log });
+  const stopCaregiverLessonNotificationWorker = startCaregiverLessonNotificationWorker({ logger: app.log });
+  app.addHook("onClose", async () => { await stopCaregiverLessonNotificationWorker(); });
   const stopSpecialistNotificationWorker = startSpecialistNotificationWorker({ logger: app.log });
   app.addHook("onClose", async () => { await stopSpecialistNotificationWorker(); });
   app.addHook("onClose", (_instance, done) => {

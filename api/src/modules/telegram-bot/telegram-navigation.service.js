@@ -353,10 +353,9 @@ export function createTelegramNavigator({ settings, session, db, api, legacy, fr
       const weekday = new Date(`${date}T12:00:00Z`).getUTCDay() || 7;
       const { rows } = await db.query(
         `SELECT l.id, l.client_id, COALESCE(journal.completed, FALSE) AS completed, concat_ws(' ', c.first_name, c.last_name, c.middle_name) AS child_name,
-           COALESCE(NULLIF(TRIM(u.full_name), ''), u.username) AS specialist_name, COALESCE(p.label, '') AS position_name
+           COALESCE(NULLIF(TRIM(u.full_name), ''), u.username) AS specialist_name, COALESCE(l.service_name, '') AS service_name
          FROM internal_lesson_occurrences l JOIN clients c ON c.organization_id = l.organization_id AND c.id = l.client_id
          JOIN users u ON u.organization_id = l.organization_id AND u.id = l.specialist_id
-         LEFT JOIN position_options p ON p.id = u.position_id
          LEFT JOIN internal_lesson_completions lc ON lc.organization_id = l.organization_id
            AND lc.source_lesson_id = l.source_lesson_id AND lc.source_client_id = l.client_id
            AND lc.source_specialist_id = l.specialist_id AND lc.schedule_date = $6::date
@@ -377,7 +376,7 @@ export function createTelegramNavigator({ settings, session, db, api, legacy, fr
         const history = await db.query(`SELECT j.id::text AS completion_id, j.source_lesson_id AS id,
           j.source_client_id AS client_id,
           COALESCE(NULLIF(TRIM(concat_ws(' ', child.first_name, child.last_name, child.middle_name)), ''), j.client_name) AS child_name,
-          j.specialist_name, j.position_name, TRUE AS completed
+          j.specialist_name, j.service_name, TRUE AS completed
           FROM internal_lesson_completions j
           LEFT JOIN clients child ON child.organization_id = j.organization_id AND child.id = j.source_client_id
           JOIN LATERAL (SELECT e.completed FROM internal_lesson_journal_events e
@@ -415,7 +414,7 @@ export function createTelegramNavigator({ settings, session, db, api, legacy, fr
     const specialistSchool = session.view.kind === "school" && session.active_role === "specialist";
     const specialistTherapy = session.view.kind === "therapy" && session.active_role === "specialist";
     const lines = lessons.slice(safe * PAGE_SIZE, (safe + 1) * PAGE_SIZE).map((lesson, index) => (specialistSchool || specialistTherapy) ? "" : session.active_role === "caregiver"
-      ? `${lesson.completed ? "✅ " : ""}${safe * PAGE_SIZE + index + 1}. ${lesson.specialist_name}${lesson.position_name ? `-${lesson.position_name}` : ""}` : [
+      ? `${lesson.completed ? "✅ " : ""}${safe * PAGE_SIZE + index + 1}. ${lesson.specialist_name}${lesson.service_name ? `-${lesson.service_name}` : ""}` : [
       `${lesson.completed ? "✅ " : ""}${safe * PAGE_SIZE + index + 1}. ${lesson.child_name}`,
       `${ui().staff}: ${lesson.specialist_name}`,
       lesson.start_time ? `${lesson.start_time}–${lesson.end_time} · ${lesson.service_name}` : "",
@@ -423,7 +422,7 @@ export function createTelegramNavigator({ settings, session, db, api, legacy, fr
     ].filter(Boolean).join("\n"));
     const completionRows = specialistSchool
       ? lessons.slice(safe * PAGE_SIZE, (safe + 1) * PAGE_SIZE).map((lesson, index) => [botButton(
-          `${lesson.completed ? "✅" : "☐"} ${safe * PAGE_SIZE + index + 1}. ${lesson.child_name}`,
+          `${lesson.completed ? "✅" : "☐"} ${safe * PAGE_SIZE + index + 1}. ${lesson.child_name}${lesson.service_name ? ` · ${lesson.service_name}` : ""}`,
           date > botToday() ? "ui:noop" : lesson.completion_id ? `ui:history:${lesson.completion_id}:${date}`
             : `ui:occcomplete:${lesson.id}:${lesson.client_id}:${date}:${lesson.completed ? "0" : "1"}`
         )]) : [];

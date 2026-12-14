@@ -4,13 +4,17 @@ import { internalLessonStorageKey, readInternalLessonSelection, saveInternalLess
 import { internalLessonWeek, shiftInternalLessonDate } from "../src/pages/profile/internal-lessons.helpers.js";
 function memory(){const data=new Map();return {getItem:key=>data.get(key),setItem:(key,value)=>data.set(key,value)};}
 const selection={filter:{clientId:'42',specialistId:'',mode:'client'},weekStart:shiftInternalLessonDate(internalLessonWeek(),7)};
-test('school selection and selected week survive refresh, switching roles and clearing',()=>{
+test('school selection survives refresh while the displayed week resets to the current week',()=>{
   const storage=memory(),key=internalLessonStorageKey(7,2);
-  saveInternalLessonSelection(key,selection,storage);assert.deepEqual(readInternalLessonSelection(key,storage),selection);
+  saveInternalLessonSelection(key,selection,storage);assert.deepEqual(readInternalLessonSelection(key,storage),{...selection,weekStart:internalLessonWeek()});
+  assert.equal(Object.hasOwn(JSON.parse(storage.getItem(key)),'weekStart'),false);
+  // Ignore a week saved by an earlier frontend version, without losing the selected child.
+  storage.setItem(key,JSON.stringify(selection));
+  assert.deepEqual(readInternalLessonSelection(key,storage),{...selection,weekStart:internalLessonWeek()});
   const specialist={...selection,filter:{clientId:'',specialistId:'8',mode:'specialist'}};
-  saveInternalLessonSelection(key,specialist,storage);assert.deepEqual(readInternalLessonSelection(key,storage),specialist);
+  saveInternalLessonSelection(key,specialist,storage);assert.deepEqual(readInternalLessonSelection(key,storage),{...specialist,weekStart:internalLessonWeek()});
   const cleared={...selection,filter:{clientId:'',specialistId:'',mode:'client'}};
-  saveInternalLessonSelection(key,cleared,storage);assert.deepEqual(readInternalLessonSelection(key,storage),cleared);
+  saveInternalLessonSelection(key,cleared,storage);assert.deepEqual(readInternalLessonSelection(key,storage),{...cleared,weekStart:internalLessonWeek()});
 });
 test('school selections are isolated by both organization and user, with no unscoped fallback',()=>{
   const storage=memory();saveInternalLessonSelection(internalLessonStorageKey(7,2),selection,storage);

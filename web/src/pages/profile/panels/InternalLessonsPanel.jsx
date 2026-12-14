@@ -145,7 +145,7 @@ function LessonEditor({ form, setForm, options, ui, access, saving, error, weekS
               placeholder={ui.chooseSpecialist} searchable searchPlaceholder={ui.search} emptyText={ui.noOptions}
               disabled={saving || !editable} />
           </div>}
-          <div className="field"><span>{ui.service}{!form.id ? " *" : ""}</span>
+          <div className="field"><span>{ui.service}</span>
             <CustomSelect value={form.serviceId} onChange={(serviceId) => setForm({ ...form, serviceId })}
               options={(options.services || []).filter(s => s.isActive || s.id === Number(form.serviceId)).map(s => ({ value: String(s.id), label: s.name }))}
               placeholder={ui.chooseService} searchable menuPortal searchPlaceholder={ui.search} emptyText={ui.noOptions}
@@ -241,8 +241,8 @@ export default function InternalLessonsPanel({ access, onClose, currentUserId = 
   }, [revision, errorText]);
 
   useEffect(() => {
-    if (!optionsLoading && !optionsError) saveInternalLessonSelection(storageKey, { filter, weekStart });
-  }, [storageKey, filter, weekStart, optionsLoading, optionsError]);
+    if (!optionsLoading && !optionsError) saveInternalLessonSelection(storageKey, { filter });
+  }, [storageKey, filter, optionsLoading, optionsError]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -396,8 +396,6 @@ export default function InternalLessonsPanel({ access, onClose, currentUserId = 
     </div>
     </div>
       <div className="all-users-head-actions">
-        {filter.clientId && <ActionIconButton className="header-btn" icon="swap" aria-pressed={showPositions}
-          label={showPositions ? ui.showNames : ui.showPositions} onClick={() => setShowPositions((value) => !value)} />}
         <div className="internal-lesson-selection-controls">
     {selectionMode && <div className="internal-lesson-bulk-toolbar" role="group" aria-label={ui.selected} title={ui.allDaysNotice}>
       <span className="internal-lesson-selection-count" aria-label={`${ui.selected}: ${selected.length}`}>{selected.length}</span>
@@ -408,6 +406,8 @@ export default function InternalLessonsPanel({ access, onClose, currentUserId = 
         {hasSelection && (access.update || access.delete) && <ActionIconButton className="header-btn" label={selectionMode ? ui.clearSelection : ui.selectMode} icon={selectionMode ? "close" : "check"}
           disabled={saving || loading} aria-pressed={selectionMode} onClick={() => { setMultipleSelection(!selectionMode); setSelectionMode((value) => !value); setSelected([]); }} />}
         </div>
+        {filter.clientId && <ActionIconButton className="header-btn" icon="swap" aria-pressed={showPositions}
+          label={showPositions ? ui.showNames : ui.showPositions} onClick={() => setShowPositions((value) => !value)} />}
         <ActionIconButton type="button" className="header-btn" disabled={exporting} onClick={() => { setExportError(""); setExportRange({ dateFrom: weekStart, dateTo: weekEnd }); }} label={exporting ? ui.loading : language === "ru" ? "Экспорт всех данных в Excel" : "Barchasini Excel’ga eksport"} icon="export" />
         <ActionIconButton type="button" className="header-btn" disabled={loading || optionsLoading || saving} onClick={() => { setSelected([]); setRevision((value) => value + 1); }} label={ui.retry} icon="refresh" />
         <ActionIconButton type="button" className="header-btn panel-close-btn"  onClick={onClose} label={ui.close} icon="close" />

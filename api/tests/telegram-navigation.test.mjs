@@ -369,13 +369,13 @@ test("caregiver reads assigned child's current schedule and latest journal mark 
     state: { active_role: "caregiver", contacts: { caregiver: "+998901234567" }, view: { kind: "school", clientId: 4 } },
     query: async (sql) => {
       if (sql.includes("FROM caregivers")) return { rows: [{ id: 9, name: "Caregiver" }] };
-      if (sql.includes("FROM internal_lesson_occurrences")) return { rows: [{ id: 1, child_name: "Child", specialist_name: "Updated specialist", position_name: "Logoped", completed }] };
+      if (sql.includes("FROM internal_lesson_occurrences")) return { rows: [{ id: 1, child_name: "Child", specialist_name: "Updated specialist", position_name: "Logoped", service_name: "ABA", completed }] };
       if (sql.includes("caregiver_clients")) return { rows: [{ id: 4 }] };
       return { rows: [] };
     }
   });
   await navigator.dayView("2026-10-23");
-  assert.ok(calls.at(-1).payload.text.includes("\u2705 1. Updated specialist-Logoped"));
+  assert.ok(calls.at(-1).payload.text.includes("\u2705 1. Updated specialist-ABA"));
   assert.ok(!calls.at(-1).payload.text.includes("1. Child"));
   assert.ok(!calls.at(-1).payload.text.includes(`${BOT_UI_TEXT.uz.staff}:`));
   assert.ok(calls.at(-1).payload.text.includes("Updated specialist"));
@@ -553,4 +553,58 @@ test("navigation is private, serialized per account, deduplicated, and stored pe
   queryCalls.length = 0;
   await handleTelegramNavigation({ settings, update: { message: { from, chat: { id: -12, type: "group" }, text: "/start" } }, api, legacy, dbPool });
   assert.equal(queryCalls.length, 0);
+});
+
+
+for (const language of ['ru','uz']) for (const role of ['specialist','caregiver']) {
+  test(`school ${role} shows service names for current lessons and history instead of positions (${language})`,async()=>{
+    const {navigator,calls,queries}=setup({state:{language,active_role:role,contacts:{[role]:'+998901234567'},view:{kind:'school',clientId:4}},
+      query:async sql=>{
+        if(sql.includes('FROM users'))return {rows:[{id:8,name:'Specialist'}]};
+        if(sql.includes('FROM caregivers'))return {rows:[{id:9,name:'Caregiver'}]};
+        if(sql.includes('FROM internal_lesson_completions j'))return {rows:[{id:2,completion_id:'20',client_id:4,child_name:'Historical Child',specialist_name:'Historical Specialist',service_name:'Logopedia',position_name:'Must not appear',completed:true}]};
+        if(sql.includes('FROM internal_lesson_occurrences'))return {rows:[{id:1,client_id:4,child_name:'Current Child',specialist_name:'Current Specialist',service_name:'ABA',position_name:'Must not appear',completed:false}]};
+        if(sql.includes('FROM caregiver_clients'))return {rows:[{id:4,name:'Child'}]};
+        return {rows:[]};
+      }});
+    const date=botToday();await navigator.process(callback(`ui:day:${date}`));
+    const screen=calls.at(-1).payload;
+    const rendered=screen.text+' '+screen.reply_markup.inline_keyboard.flat().map(button=>button.text).join(' ');
+    assert.ok(rendered.includes('ABA'));assert.ok(rendered.includes('Logopedia'));assert.ok(!rendered.includes('Must not appear'));
+    if(role==='specialist'){
+      const buttons=screen.reply_markup.inline_keyboard.flat();
+      assert.ok(buttons.some(button=>button.text.includes('Current Child') && button.text.includes('ABA') && button.callback_data.startsWith('ui:occcomplete:')));
+      assert.ok(buttons.some(button=>button.text.includes('Historical Child') && button.text.includes('Logopedia') && button.callback_data.startsWith('ui:history:')));
+    }else{
+      assert.ok(screen.text.includes('Current Specialist-ABA'));
+      assert.ok(screen.text.includes('Historical Specialist-Logopedia'));
+      assert.ok(!screen.reply_markup.inline_keyboard.flat().some(button=>button.callback_data.startsWith('ui:occcomplete:')));
+    }
+    assert.ok(queries.some(({sql})=>sql.includes('COALESCE(l.service_name')));
+    assert.ok(queries.some(({sql})=>sql.includes('j.specialist_name, j.service_name')));
+  });
+}
+
+
+test("school mark, repeated mark, unmark and remark keep Telegram buttons aligned with completion state",async()=>{
+  const entry={id:'20',completed:false,version:0};let events=0;
+  const {navigator,calls}=setup({state:{language:'ru',active_role:'specialist',contacts:{specialist:'+998901234567'},view:{kind:'school'}},
+    query:async(sql,params)=>{
+      if(sql.includes('FROM users'))return {rows:[{id:8,name:'Specialist'}]};
+      if(sql.includes('FOR UPDATE OF l'))return {rows:[{id:1,series_id:1,source_lesson_id:1,client_id:4,specialist_id:8,client_name:'Child',specialist_name:'Specialist',service_id:1,service_name:'ABA'}]};
+      if(sql.includes('INSERT INTO internal_lesson_completions'))return {rows:[{...entry}]};
+      if(sql.includes('UPDATE internal_lesson_completions SET completed')){entry.completed=params[2];entry.version=params[3];}
+      if(sql.includes('INSERT INTO internal_lesson_journal_events'))events++;
+      if(sql.includes('FROM internal_lesson_completions j'))return {rows:[]};
+      if(sql.includes('FROM internal_lesson_occurrences'))return {rows:[{id:1,client_id:4,child_name:'Child',specialist_name:'Specialist',service_name:'ABA',completed:entry.completed}]};
+      return {rows:[]};
+    }});
+  const date=botToday();
+  for(const [value,state,eventCount,next] of [['1',true,1,'0'],['1',true,1,'0'],['0',false,2,'1'],['1',true,3,'0']]){
+    await navigator.process(callback(`ui:occcomplete:1:4:${date}:${value}`));
+    assert.equal(entry.completed,state);assert.equal(events,eventCount);
+    const button=calls.at(-1).payload.reply_markup.inline_keyboard[0][0];
+    assert.equal(button.callback_data,`ui:occcomplete:1:4:${date}:${next}`);
+    assert.ok(button.text.includes('ABA'));
+  }
 });

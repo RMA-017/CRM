@@ -1,3 +1,4 @@
+import { firstLessonDate, queueCaregiverLessonChanges } from "../telegram-bot/telegram-caregiver-lessons.service.js";
 import pool from "../../config/db.js";
 import { executeTransaction } from "../../lib/db-utils.js";
 import { botToday, isBotDate, shiftBotDate } from "../telegram-bot/telegram-calendar.js";
@@ -74,12 +75,12 @@ export async function performCalendarAction({ organizationId, action, db = null 
     if (!input.serviceId) fail("SERVICE_REQUIRED",400);
     await validateService(db,organizationId,input.serviceId);
     await validateLesson(db, organizationId, { client_id: input.clientId, specialist_id: input.specialistId, week_days: input.weekDays });
-    if (action.scope === "single") {
-      if (input.weekDays.length !== 1) fail("SINGLE_DAY_REQUIRED",400);
-      const date = shiftBotDate(week,input.weekDays[0]-1);
-      await insertSeries(db,organizationId,input,date,date);
-    } else await insertSeries(db, organizationId, input, week > today ? week : today);
+    if (action.scope === "single" && input.weekDays.length !== 1) fail("SINGLE_DAY_REQUIRED",400);
+    const start=action.scope==='single' ? shiftBotDate(week,input.weekDays[0]-1) : week>today ? week : today;
+    const end=action.scope==='single' ? start : null;
+    await insertSeries(db,organizationId,input,start,end);
     await ensureInternalLessonCalendar({ organizationId, throughDate: through, db });
+    await queueCaregiverLessonChanges({organizationId,eventType:'created',details:[{...input,dateFrom:start,dateTo:end}],db});
     return { changed: 1 };
   }
   if (!Array.isArray(action.items) || !action.items.length || new Set(action.items.map((item) => item.id)).size !== action.items.length) fail("INVALID_ACTION", 400);
@@ -100,6 +101,7 @@ export async function performCalendarAction({ organizationId, action, db = null 
   const scope = action.kind === "move" ? "single" : action.scope || (action.kind.startsWith("bulk") ? "future" : "single");
   const deleting = ["delete", "bulkDelete"].includes(action.kind);
   const handled = new Set();
+  const notificationDetails=[];
   let changed = 0;
   for (const row of selected) {
     if (["week","future"].includes(scope) && handled.has(row.group_id)) continue;
@@ -126,11 +128,12 @@ export async function performCalendarAction({ organizationId, action, db = null 
         FROM internal_lessons WHERE organization_id=$1 AND group_id=$2
           AND (ends_on IS NULL OR ends_on >= $3::date) AND ($4::date IS NULL OR starts_on <= $4::date)
         ORDER BY id FOR UPDATE`,[organizationId,row.group_id,cutoff,until]);
-      const {rows:affected}=await db.query(`SELECT id,schedule_date::text AS date FROM internal_lesson_occurrences
+      const {rows:affected}=await db.query(`SELECT id,schedule_date::text AS date${deleting ? ",client_id,specialist_id,service_id,client_name,specialist_name,service_name" : ""} FROM internal_lesson_occurrences
         WHERE organization_id=$1 AND group_id=$2 AND NOT removed AND schedule_date >= $3::date
           AND ($4::date IS NULL OR schedule_date <= $4::date) ORDER BY id FOR UPDATE`,[organizationId,row.group_id,cutoff,until]);
       const protectedIds=await completedIds(db,organizationId,affected.map(item=>item.id));
-      const pendingIds=affected.filter(item=>!protectedIds.has(item.id)).map(item=>item.id);
+      const pendingRows=affected.filter(item=>!protectedIds.has(item.id));
+      const pendingIds=pendingRows.map(item=>item.id);
       const protectedDates=affected.filter(item=>protectedIds.has(item.id)).map(item=>item.date);
       for(const rule of rules) {
         if(until && (!rule.end || rule.end>until)) {
@@ -151,6 +154,17 @@ export async function performCalendarAction({ organizationId, action, db = null 
       const replacementUntil = until || (rules.length && rules.every(rule=>rule.end)
         ? rules.reduce((max,rule)=>rule.end>max ? rule.end : max,rules[0].end) : null);
       if (!rules.length && row.series_end && row.series_end<cutoff) fail("SERIES_ENDED");
+      if(deleting) {
+        notificationDetails.push(...pendingRows.map(item=>deletionDetail(item,replacementUntil)));
+        // Also describe cancelled recurrence dates which were not materialized yet.
+        for(const rule of rules) {
+          const start=[cutoff,rule.start,rule.horizon ? shiftBotDate(rule.horizon,1) : rule.start].sort().at(-1);
+          const end=until && rule.end ? (until<rule.end ? until : rule.end) : until || rule.end;
+          const first=firstLessonDate(start,rule.week_days);
+          if(first && (!end || first<=end)) notificationDetails.push({clientId:rule.client_id,specialistId:rule.specialist_id,
+            serviceId:rule.service_id,weekDays:rule.week_days,dateFrom:start,dateTo:end});
+        }
+      }
       const replacementId=!deleting ? await insertSeries(db,organizationId,input,cutoff,replacementUntil,row.group_id) : null;
       const horizon=rules.reduce((max,rule)=>rule.horizon && rule.horizon>max ? rule.horizon : max,through);
       await ensureInternalLessonCalendar({organizationId,throughDate:horizon,db});
@@ -161,6 +175,7 @@ export async function performCalendarAction({ organizationId, action, db = null 
       handled.add(row.group_id);changed+=pendingIds.length;
     } else if (deleting) {
       await db.query("UPDATE internal_lesson_occurrences SET removed = TRUE WHERE organization_id = $1 AND id = $2", [organizationId, row.id]);
+      notificationDetails.push(deletionDetail(row,row.date));
       changed++;
     } else {
       if (input.weekDays.length !== 1) fail("SINGLE_DAY_REQUIRED", 400);
@@ -174,5 +189,12 @@ export async function performCalendarAction({ organizationId, action, db = null 
       changed++;
     }
   }
+  if(deleting) await queueCaregiverLessonChanges({organizationId,eventType:'deleted',details:notificationDetails,db});
   return { changed };
+}
+
+function deletionDetail(row,dateTo) {
+  return {clientId:row.client_id,specialistId:row.specialist_id,serviceId:row.service_id,
+    childName:row.client_name,specialistName:row.specialist_name,serviceName:row.service_name,
+    weekDays:[new Date(`${row.date}T12:00:00Z`).getUTCDay() || 7],dateFrom:row.date,dateTo};
 }
