@@ -10,7 +10,7 @@ export default function InternalLessonBulkEditor({ bulk, options, ui, busy, erro
   const days = [...new Set([...options.weekDays, ...lessons.flatMap((lesson) => lesson.weekDays)])].sort((a, b) => a - b);
   const deleting = bulk.kind === "bulkDelete";
   return <CompactDialog title={deleting ? ui.bulkDelete : ui.bulkEdit} closeLabel={ui.close} busy={busy} onClose={onClose}>
-    <form onSubmit={(event) => { event.preventDefault(); onSave({ kind: bulk.kind, items: bulk.items,
+    <form onSubmit={(event) => { event.preventDefault(); onSave({ kind: bulk.kind, items: bulk.items, scope: "future",
       ...(!deleting && specialistId ? { specialistId: Number(specialistId) } : {}),
       ...(!deleting && Object.keys(dayChanges).length ? {
         addDays: days.filter((day) => dayChanges[day] === true), removeDays: days.filter((day) => dayChanges[day] === false)

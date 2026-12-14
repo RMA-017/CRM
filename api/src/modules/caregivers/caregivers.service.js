@@ -1,5 +1,7 @@
 import pool from "../../config/db.js";
 import { executeTransaction } from "../../lib/db-utils.js";
+import { ensureInternalLessonCalendar } from "../internal-lessons/internal-lesson-calendar.service.js";
+import { botToday } from "../telegram-bot/telegram-calendar.js";
 import { isValidPhoneInput, normalizePhoneDigits, normalizePhoneNumber } from "../../lib/phone-number.js";
 
 function inputError(message, statusCode = 400) { return Object.assign(new Error(message), { statusCode }); }
@@ -93,6 +95,12 @@ export async function deleteCaregiver({ organizationId, id }) {
     const previous = await db.query("SELECT caregiver_id FROM caregiver_clients WHERE organization_id = $1 AND client_id = $2", [organizationId, id]);
     const enrollment = await db.query("SELECT client_id FROM internal_lesson_clients WHERE organization_id = $1 AND client_id = $2 FOR UPDATE", [organizationId, id]);
     if (!enrollment.rows.length) throw inputError("NOT_FOUND", 404);
+    await ensureInternalLessonCalendar({ organizationId, throughDate: botToday(), db });
+    await db.query(`UPDATE internal_lesson_occurrences o SET removed = TRUE
+      WHERE o.organization_id = $1 AND o.client_id = $2 AND o.schedule_date >= $3::date AND NOT o.removed
+        AND NOT EXISTS (SELECT 1 FROM internal_lesson_completions j WHERE j.organization_id = o.organization_id
+          AND j.source_lesson_id = o.source_lesson_id AND j.source_client_id = o.client_id
+          AND j.source_specialist_id = o.specialist_id AND j.schedule_date = o.schedule_date AND j.completed)`, [organizationId, id, botToday()]);
     await db.query("DELETE FROM caregiver_clients WHERE organization_id = $1 AND client_id = $2", [organizationId, id]);
     // FK cascade removes only recurring school lessons. Journal snapshots use SET NULL and remain intact.
     await db.query("DELETE FROM internal_lesson_clients WHERE organization_id = $1 AND client_id = $2", [organizationId, id]);

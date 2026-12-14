@@ -15,3 +15,22 @@ export function toggleInternalLessonDay(days, day) {
 export function changeInternalLessonFilter(current, field, value) {
   return { ...current, [field]: value, [field === "clientId" ? "specialistId" : "clientId"]: "", mode: field === "clientId" ? "client" : "specialist" };
 }
+
+export function internalLessonToday() {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tashkent", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
+  const get = (type) => parts.find((part) => part.type === type).value;
+  return `${get("year")}-${get("month")}-${get("day")}`;
+}
+export function shiftInternalLessonDate(date, days) {
+  const value = new Date(`${date}T12:00:00Z`);
+  value.setUTCDate(value.getUTCDate() + days);
+  return value.toISOString().slice(0, 10);
+}
+export function internalLessonWeek(date = internalLessonToday()) {
+  const day = new Date(`${date}T12:00:00Z`).getUTCDay() || 7;
+  return shiftInternalLessonDate(date, 1 - day);
+}
+export function formatInternalLessonDate(date, compact = false) {
+  const [year, month, day] = date.split("-");
+  return compact ? `${day}.${month}` : `${day}.${month}.${year}`;
+}

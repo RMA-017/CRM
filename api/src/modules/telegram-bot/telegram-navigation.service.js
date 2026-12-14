@@ -3,6 +3,7 @@ import { telegramChildName } from "./telegram-child-name.js";
 import pool from "../../config/db.js";
 import { normalizePhoneDigits, normalizePhoneNumber, isValidPhoneInput } from "../../lib/phone-number.js";
 import { telegramInteractionContext } from "./telegram-interaction-context.js";
+import { ensureInternalLessonCalendar } from "../internal-lessons/internal-lesson-calendar.service.js";
 import { setInternalLessonCompletion, undoHistoricalInternalLesson } from "../internal-lessons/internal-lesson-journal.service.js";
 import { BOT_UI_TEXT, botButton, botToday, botDayLabel, isBotDate, buildBotCalendar, buildBotDateNavigation, splitBotScreen } from "./telegram-calendar.js";
 
@@ -348,22 +349,24 @@ export function createTelegramNavigator({ settings, session, db, api, legacy, fr
     const organizationId = settings.organizationId;
     let lessons;
     if (session.view.kind === "school") {
+      await ensureInternalLessonCalendar({ organizationId, throughDate: date, db });
       const weekday = new Date(`${date}T12:00:00Z`).getUTCDay() || 7;
       const { rows } = await db.query(
         `SELECT l.id, l.client_id, COALESCE(journal.completed, FALSE) AS completed, concat_ws(' ', c.first_name, c.last_name, c.middle_name) AS child_name,
            COALESCE(NULLIF(TRIM(u.full_name), ''), u.username) AS specialist_name, COALESCE(p.label, '') AS position_name
-         FROM internal_lessons l JOIN clients c ON c.organization_id = l.organization_id AND c.id = l.client_id
+         FROM internal_lesson_occurrences l JOIN clients c ON c.organization_id = l.organization_id AND c.id = l.client_id
          JOIN users u ON u.organization_id = l.organization_id AND u.id = l.specialist_id
          LEFT JOIN position_options p ON p.id = u.position_id
          LEFT JOIN internal_lesson_completions lc ON lc.organization_id = l.organization_id
-           AND lc.source_lesson_id = l.id AND lc.source_client_id = l.client_id
+           AND lc.source_lesson_id = l.source_lesson_id AND lc.source_client_id = l.client_id
            AND lc.source_specialist_id = l.specialist_id AND lc.schedule_date = $6::date
          LEFT JOIN LATERAL (
            SELECT e.completed FROM internal_lesson_journal_events e
            WHERE e.organization_id = l.organization_id AND e.completion_id = lc.id
            ORDER BY e.version DESC LIMIT 1
          ) journal ON TRUE
-         WHERE l.organization_id = $1 AND $2::smallint = ANY(l.week_days)
+         WHERE l.organization_id = $1 AND EXTRACT(ISODOW FROM l.schedule_date)::smallint = $2::smallint
+           AND l.schedule_date = $6::date AND NOT l.removed
            AND ($3::integer IS NULL OR l.client_id = $3) AND ($4::integer IS NULL OR l.specialist_id = $4)
            AND ($5::integer IS NULL OR EXISTS (SELECT 1 FROM caregiver_clients cc
              WHERE cc.organization_id = l.organization_id AND cc.client_id = l.client_id AND cc.caregiver_id = $5))
@@ -384,10 +387,10 @@ export function createTelegramNavigator({ settings, session, db, api, legacy, fr
             AND ($4::integer IS NULL OR j.source_specialist_id = $4)
             AND ($5::integer IS NULL OR EXISTS (SELECT 1 FROM caregiver_clients cc
               WHERE cc.organization_id = j.organization_id AND cc.client_id = j.source_client_id AND cc.caregiver_id = $5))
-            AND NOT EXISTS (SELECT 1 FROM internal_lessons current
-              WHERE current.organization_id = j.organization_id AND current.id = j.source_lesson_id
+            AND NOT EXISTS (SELECT 1 FROM internal_lesson_occurrences current
+              WHERE current.organization_id = j.organization_id AND current.source_lesson_id = j.source_lesson_id
                 AND current.client_id = j.source_client_id AND current.specialist_id = j.source_specialist_id
-                AND EXTRACT(ISODOW FROM $2::date)::smallint = ANY(current.week_days))
+                AND current.schedule_date = $2::date AND NOT current.removed)
           ORDER BY j.id`, [organizationId, date, childId, session.active_role === "specialist" ? entity.id : null,
           session.active_role === "caregiver" ? entity.id : null]);
         lessons = [...rows, ...history.rows];
@@ -422,7 +425,7 @@ export function createTelegramNavigator({ settings, session, db, api, legacy, fr
       ? lessons.slice(safe * PAGE_SIZE, (safe + 1) * PAGE_SIZE).map((lesson, index) => [botButton(
           `${lesson.completed ? "✅" : "☐"} ${safe * PAGE_SIZE + index + 1}. ${lesson.child_name}`,
           date > botToday() ? "ui:noop" : lesson.completion_id ? `ui:history:${lesson.completion_id}:${date}`
-            : `ui:complete:${lesson.id}:${lesson.client_id}:${date}:${lesson.completed ? "0" : "1"}`
+            : `ui:occcomplete:${lesson.id}:${lesson.client_id}:${date}:${lesson.completed ? "0" : "1"}`
         )]) : [];
     if (specialistTherapy) {
       completionRows.push(...lessons.slice(safe * PAGE_SIZE, (safe + 1) * PAGE_SIZE).map((lesson) => [botButton(
@@ -584,8 +587,12 @@ export function createTelegramNavigator({ settings, session, db, api, legacy, fr
       return dayView(match[3], session.view.page || 0);
     }
     if (data.startsWith("ui:complete:")) {
+      if (session.active_role === "specialist" && session.view.kind === "school") return dayView(session.view.date || botToday());
+      return;
+    }
+    if (data.startsWith("ui:occcomplete:")) {
       if (session.active_role !== "specialist" || session.view.kind !== "school") return;
-      const match = /^ui:complete:([1-9][0-9]{0,9}):([1-9][0-9]{0,9}):(\d{4}-\d{2}-\d{2}):([01])$/.exec(data);
+      const match = /^ui:occcomplete:([1-9][0-9]{0,9}):([1-9][0-9]{0,9}):(\d{4}-\d{2}-\d{2}):([01])$/.exec(data);
       if (!match) return dayView(session.view.date || botToday(), session.view.page || 0);
       if (!isBotDate(match[3])) return;
       const specialist = await requireIdentity("specialist");

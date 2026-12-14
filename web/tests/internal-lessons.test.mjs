@@ -2,8 +2,15 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { getInternalLessonCards, getInternalLessonDaySummary, toggleInternalLessonDay, changeInternalLessonFilter } from "../src/pages/profile/internal-lessons.helpers.js";
+import { getInternalLessonCards, getInternalLessonDaySummary, toggleInternalLessonDay, changeInternalLessonFilter, internalLessonWeek, shiftInternalLessonDate, formatInternalLessonDate } from "../src/pages/profile/internal-lessons.helpers.js";
 import { useProfileAccess } from "../src/pages/profile/useProfileAccess.js";
+
+test("dated school weeks and labels cross month and year boundaries correctly", () => {
+  assert.equal(internalLessonWeek("2027-01-03"), "2026-12-28");
+  assert.equal(shiftInternalLessonDate("2026-12-28", 7), "2027-01-04");
+  assert.equal(formatInternalLessonDate("2027-01-03"), "03.01.2027");
+  assert.equal(formatInternalLessonDate("2027-01-03", true), "03.01");
+});
 
 test("every day initially has five clickable places and grows beyond five lessons", () => {
   assert.deepEqual(getInternalLessonCards([], 1), [null, null, null, null, null]);

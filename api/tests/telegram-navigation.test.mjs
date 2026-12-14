@@ -164,7 +164,7 @@ test("caregiver child opens internal lessons directly and old therapy callbacks 
     query: async (sql) => {
       if (sql.includes("FROM caregivers")) return { rows: [{ id: 9, name: "Caregiver" }] };
       if (sql.includes("FROM internal_lesson_completions")) return { rows: [] };
-      if (sql.includes("FROM internal_lessons")) return { rows: [{ id: 1, client_id: 4, child_name: "Child", specialist_name: "Specialist", completed: true }] };
+      if (sql.includes("FROM internal_lesson_occurrences")) return { rows: [{ id: 1, client_id: 4, child_name: "Child", specialist_name: "Specialist", completed: true }] };
       return { rows: [{ id: 4, name: "Child" }] };
     }
   });
@@ -305,7 +305,7 @@ test("unassigned caregiver children are denied on every day and cached text navi
   await navigator.process(callback("ui:text:0"));
   assert.ok(!calls.some((call) => call.payload.text?.includes("PRIVATE CHILD DATA")));
   await navigator.dayView("2026-10-23");
-  assert.ok(!queries.some(({ sql }) => sql.includes("FROM internal_lessons")));
+  assert.ok(!queries.some(({ sql }) => sql.includes("FROM internal_lesson_occurrences")));
   assert.equal(session.active_role, "caregiver");
 });
 
@@ -314,13 +314,13 @@ test("specialist school and therapy views use separate data sources and the same
     state: { active_role: "specialist", contacts: { specialist: "+998901234567" }, view: { kind: "sections" } },
     query: async (sql) => {
       if (sql.includes("FROM users")) return { rows: [{ id: 8, name: "Specialist" }] };
-      if (sql.includes("FROM internal_lessons")) return { rows: [{ id: 1, child_name: "Child", specialist_name: "Specialist" }] };
+      if (sql.includes("FROM internal_lesson_occurrences")) return { rows: [{ id: 1, child_name: "Child", specialist_name: "Specialist" }] };
       return { rows: [{ id: 2, child_name: "Child", specialist_name: "Specialist", start_time: "10:00", end_time: "10:30", service_name: "Therapy", status: "pending" }] };
     }
   });
   await navigator.process(callback("ui:section:school"));
   await navigator.process(callback("ui:day:2026-10-23"));
-  const school = queries.find(({ sql }) => sql.includes("FROM internal_lessons"));
+  const school = queries.find(({ sql }) => sql.includes("FROM internal_lesson_occurrences"));
   assert.equal(school.params[3], 8);
   assert.ok(!school.sql.includes("appointment_schedules"));
   assert.ok(!calls.at(-1).payload.text.includes("10:00"));
@@ -369,7 +369,7 @@ test("caregiver reads assigned child's current schedule and latest journal mark 
     state: { active_role: "caregiver", contacts: { caregiver: "+998901234567" }, view: { kind: "school", clientId: 4 } },
     query: async (sql) => {
       if (sql.includes("FROM caregivers")) return { rows: [{ id: 9, name: "Caregiver" }] };
-      if (sql.includes("FROM internal_lessons")) return { rows: [{ id: 1, child_name: "Child", specialist_name: "Updated specialist", position_name: "Logoped", completed }] };
+      if (sql.includes("FROM internal_lesson_occurrences")) return { rows: [{ id: 1, child_name: "Child", specialist_name: "Updated specialist", position_name: "Logoped", completed }] };
       if (sql.includes("caregiver_clients")) return { rows: [{ id: 4 }] };
       return { rows: [] };
     }
@@ -379,8 +379,8 @@ test("caregiver reads assigned child's current schedule and latest journal mark 
   assert.ok(!calls.at(-1).payload.text.includes("1. Child"));
   assert.ok(!calls.at(-1).payload.text.includes(`${BOT_UI_TEXT.uz.staff}:`));
   assert.ok(calls.at(-1).payload.text.includes("Updated specialist"));
-  assert.ok(!calls.at(-1).payload.reply_markup.inline_keyboard.flat().some((b) => b.callback_data.startsWith("ui:complete:")));
-  const school = queries.find(({ sql }) => sql.includes("FROM internal_lessons"));
+  assert.ok(!calls.at(-1).payload.reply_markup.inline_keyboard.flat().some((b) => b.callback_data.startsWith("ui:occcomplete:")));
+  const school = queries.find(({ sql }) => sql.includes("FROM internal_lesson_occurrences"));
   assert.deepEqual(school.params, [7, 5, 4, null, 9, "2026-10-23"]);
   assert.ok(school.sql.includes("FROM internal_lesson_journal_events"));
   assert.ok(school.sql.includes("ORDER BY e.version DESC LIMIT 1"));
@@ -388,8 +388,18 @@ test("caregiver reads assigned child's current schedule and latest journal mark 
   await navigator.dayView("2026-10-23");
   assert.ok(!calls.at(-1).payload.text.includes("\u2705"));
   const before = queries.length;
-  await navigator.process(callback("ui:complete:1:2026-10-23:1"));
+  await navigator.process(callback("ui:occcomplete:1:2026-10-23:1"));
   assert.equal(queries.length, before);
+});
+
+test("old recurring-rule completion buttons refresh dated school schedules without writing a mark", async () => {
+  const { navigator, queries } = setup({
+    state: { active_role: "specialist", contacts: { specialist: "+998901234567" }, view: { kind: "school", date: "2026-10-23" } },
+    query: async (sql) => sql.includes("FROM users") ? { rows: [{ id: 8, name: "Specialist" }] } : { rows: [] }
+  });
+  await navigator.process(callback("ui:complete:1:4:2026-10-23:1"));
+  assert.ok(queries.some(({sql})=>sql.includes("FROM internal_lesson_occurrences")));
+  assert.ok(!queries.some(({sql})=>sql.includes("INSERT INTO internal_lesson_completions")));
 });
 
 test("school view retains standalone imported history and makes future dates read-only", async () => {
@@ -398,7 +408,7 @@ test("school view retains standalone imported history and makes future dates rea
     query: async (sql) => {
       if (sql.includes("FROM users")) return { rows: [{ id: 8, name: "Specialist" }] };
       if (sql.includes("FROM internal_lesson_completions j")) return { rows: [{ id: -1, completion_id: "20", client_id: 4, child_name: "Historical child", specialist_name: "Specialist", completed: true }] };
-      if (sql.includes("FROM internal_lessons")) return { rows: [{ id: 1, client_id: 4, child_name: "Current child", specialist_name: "Specialist", completed: true }] };
+      if (sql.includes("FROM internal_lesson_occurrences")) return { rows: [{ id: 1, client_id: 4, child_name: "Current child", specialist_name: "Specialist", completed: true }] };
       return { rows: [] };
     }
   });
@@ -410,16 +420,16 @@ test("school view retains standalone imported history and makes future dates rea
   assert.ok(buttons.some((b) => b.text.includes("Historical child")));
   assert.ok(buttons.some((b) => b.text.includes("Current child")));
   assert.ok(buttons.some((b) => b.callback_data === "ui:history:20:2026-10-23"));
-  assert.ok(buttons.some((b) => b.callback_data === "ui:complete:1:4:2026-10-23:0"));
+  assert.ok(buttons.some((b) => b.callback_data === "ui:occcomplete:1:4:2026-10-23:0"));
   assert.ok(buttons.every((b) => Buffer.byteLength(b.callback_data) <= 64));
   const historicalQuery = queries.find(({ sql }) => sql.includes("FROM internal_lesson_completions j"));
   assert.deepEqual(historicalQuery.params, [7, "2026-10-23", null, 8, null]);
   assert.ok(historicalQuery.sql.includes("NOT EXISTS") && historicalQuery.sql.includes("latest.completed"));
   const before = queries.length;
-  await navigator.dayView("2199-01-01");
+  await navigator.dayView(shiftBotDate(botToday(), 1));
   assert.ok(!calls.at(-1).payload.text.includes("Historical child"));
   assert.ok(!calls.at(-1).payload.text.includes("\u2705"));
-  assert.ok(!calls.at(-1).payload.reply_markup.inline_keyboard.flat().some((b) => /^ui:(history|complete):/.test(b.callback_data)));
+  assert.ok(!calls.at(-1).payload.reply_markup.inline_keyboard.flat().some((b) => /^ui:(history|occcomplete):/.test(b.callback_data)));
   assert.ok(calls.at(-1).payload.reply_markup.inline_keyboard.flat().some((b) => b.text.includes("Current child") && b.callback_data === "ui:noop"));
   assert.ok(!queries.slice(before).some(({ sql }) => sql.includes("FROM internal_lesson_completions j")));
 });

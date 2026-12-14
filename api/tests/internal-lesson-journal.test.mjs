@@ -9,14 +9,14 @@ const { default: journalRoutes } = await import("../src/modules/internal-lessons
 const { clearRolePermissionsCache } = await import("../src/modules/users/access.service.js");
 
 const baseInput = { organizationId: 7, specialistId: 8, lessonId: 10, expectedClientId: 4, date: "2026-10-23", completed: true, telegramUserId: 101 };
-const lesson = { id: 10, client_id: 4, specialist_id: 8, client_name: "Child", specialist_name: "Specialist", position_name: "Logoped" };
+const lesson = { id: 10, series_id: 10, source_lesson_id: 10, client_id: 4, specialist_id: 8, client_name: "Child", specialist_name: "Specialist", position_name: "Logoped" };
 
 test("marking and unmarking create separate events while duplicate callbacks are idempotent", async () => {
   const calls = [];
   const entry = { id: "20", completed: false, version: 0 };
   const db = { query: async (sql, params) => {
     calls.push({ sql, params });
-    if (sql.includes("FROM internal_lessons")) return { rows: [lesson] };
+    if (sql.includes("FROM internal_lesson_occurrences")) return { rows: [lesson] };
     if (sql.includes("INSERT INTO internal_lesson_completions")) return { rows: [{ ...entry }] };
     if (sql.includes("UPDATE internal_lesson_completions SET")) { entry.completed = params[2]; entry.version = params[3]; }
     return { rows: [] };
@@ -37,9 +37,9 @@ test("specialist marking validates current ownership and the selected occurrence
   const calls = [];
   const db = { query: async (sql, params) => { calls.push({ sql, params }); return { rows: [] }; } };
   await assert.rejects(setInternalLessonCompletion({ ...baseInput, specialistId: 99, db }), /LESSON_NOT_FOUND/);
-  const ownershipQuery = calls.find(({ sql }) => sql.includes("FROM internal_lessons"));
+  const ownershipQuery = calls.find(({ sql }) => sql.includes("FROM internal_lesson_occurrences"));
   assert.deepEqual(ownershipQuery.params, [7, 10, 99, "2026-10-23"]);
-  assert.ok(ownershipQuery.sql.includes("EXTRACT(ISODOW"));
+  assert.ok(ownershipQuery.sql.includes("l.schedule_date = $4::date AND NOT l.removed"));
   assert.ok(!calls.some(({ sql }) => sql.includes("INSERT INTO internal_lesson_completions")));
 });
 
@@ -48,7 +48,7 @@ test("future occurrences and stale child identities cannot create completion rec
   await assert.rejects(setInternalLessonCompletion({ ...baseInput, date: "2199-01-01", db: noDb }), /FUTURE_LESSON/);
   await assert.rejects(setInternalLessonCompletion({ ...baseInput, expectedClientId: undefined, db: noDb }), /STALE_LESSON/);
   const calls = [];
-  const db = { query: async (sql) => { calls.push(sql); return { rows: sql.includes("FROM internal_lessons") ? [{ ...lesson, client_id: 5 }] : [] }; } };
+  const db = { query: async (sql) => { calls.push(sql); return { rows: sql.includes("FROM internal_lesson_occurrences") ? [{ ...lesson, client_id: 5 }] : [] }; } };
   await assert.rejects(setInternalLessonCompletion({ ...baseInput, db }), /STALE_LESSON/);
   assert.ok(!calls.some((sql) => sql.includes("INSERT INTO")));
 });
@@ -68,7 +68,7 @@ test("historical undo is scoped to original specialist and date and appends rath
   assert.ok(calls[0].sql.includes("source_specialist_id = $3") && calls[0].sql.includes("FOR UPDATE"));
   assert.equal((await undoHistoricalInternalLesson(input)).changed, false);
   assert.equal(calls.filter(({ sql }) => sql.includes("INSERT INTO internal_lesson_journal_events")).length, 1);
-  assert.ok(calls.every(({ sql }) => !sql.includes("DELETE FROM") && !sql.includes("FROM internal_lessons")));
+  assert.ok(calls.every(({ sql }) => !sql.includes("DELETE FROM") && !sql.includes("FROM internal_lesson_occurrences")));
   await assert.rejects(undoHistoricalInternalLesson({ ...input, date: "2199-01-01" }), /FUTURE_LESSON/);
   await assert.rejects(undoHistoricalInternalLesson({ ...input, db: { query: async () => ({ rows: [] }) } }), /LESSON_NOT_FOUND/);
 });

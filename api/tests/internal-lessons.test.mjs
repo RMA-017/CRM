@@ -206,3 +206,16 @@ test("removed schedule undo endpoint is unavailable", async (t) => {
   const response = await app.inject({ method: "POST", url: "/api/internal-lessons/undo", payload: { token: "00000000-0000-4000-8000-000000000001" } });
   assert.equal(response.statusCode, 404);
 });
+
+test("dated calendar actions enforce separate permissions and reject malformed dates, scopes and multi-card single edits", async (t) => {
+  const app = await createApp(t, ["appointments.internal-lessons.update"], () => { throw new Error("No data writes expected"); });
+  const base={ weekStart: "2026-12-14", items:[{id:1,revision:1}] };
+  assert.equal((await app.inject({method:"POST",url:"/api/internal-lessons/calendar/actions",payload:{...base,kind:"bulkDelete"}})).statusCode,403);
+  for(const payload of [
+    {...base,kind:"update"},
+    {...base,kind:"move",fromDay:1,toDay:9},
+    {...base,kind:"update",input,scope:"all"},
+    {...base,kind:"update",input,weekStart:"bad"},
+    {...base,kind:"update",input,items:[{id:1,revision:1},{id:2,revision:1}]}
+  ]) assert.equal((await app.inject({method:"POST",url:"/api/internal-lessons/calendar/actions",payload})).statusCode,400);
+});

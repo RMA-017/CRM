@@ -9,7 +9,7 @@ async function lockOrganization(db, organizationId) {
   await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`caregiver-roster:${organizationId}`]);
 }
 
-async function validateLesson(db, organizationId, item, previous = null) {
+export async function validateLesson(db, organizationId, item, previous = null) {
   const input = normalizeInternalLesson({ clientId: item.client_id, specialistId: item.specialist_id, weekDays: item.week_days });
   if (!input.weekDays.length) fail("INVALID_DAYS", 400);
   const days = await getInternalLessonWeekDays(organizationId, db);

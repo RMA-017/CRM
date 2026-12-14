@@ -1,0 +1,189 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import { PGlite } from "@electric-sql/pglite";
+import { listInternalLessonCalendar, performCalendarAction, calendarWeek } from "../src/modules/internal-lessons/internal-lesson-calendar.service.js";
+import { setInternalLessonCompletion, undoHistoricalInternalLesson } from "../src/modules/internal-lessons/internal-lesson-journal.service.js";
+import { deleteCaregiver } from "../src/modules/caregivers/caregivers.service.js";
+import pool from "../src/config/db.js";
+import { botToday, shiftBotDate } from "../src/modules/telegram-bot/telegram-calendar.js";
+
+const week = calendarWeek(botToday());
+const nextWeek = shiftBotDate(week, 7);
+async function fixture(t, beforeMigration = null) {
+  const db = new PGlite();
+  t.after(() => db.close());
+  await db.exec(`
+    CREATE TABLE organizations(id INTEGER PRIMARY KEY);
+    CREATE TABLE role_options(id INTEGER PRIMARY KEY, label TEXT, is_active BOOLEAN, is_admin BOOLEAN);
+    CREATE TABLE position_options(id INTEGER PRIMARY KEY, organization_id INTEGER, label TEXT);
+    CREATE TABLE users(id INTEGER PRIMARY KEY, organization_id INTEGER, role_id INTEGER, position_id INTEGER,
+      full_name TEXT, username TEXT, is_active BOOLEAN, UNIQUE(organization_id,id));
+    CREATE TABLE clients(id INTEGER PRIMARY KEY, organization_id INTEGER, first_name TEXT, last_name TEXT,
+      middle_name TEXT, phone_number TEXT, UNIQUE(organization_id,id));
+    CREATE TABLE permissions(id SERIAL PRIMARY KEY, code TEXT UNIQUE, label TEXT, sort_order INTEGER, is_active BOOLEAN);
+    CREATE TABLE role_permissions(role_id INTEGER, permission_id INTEGER, UNIQUE(role_id,permission_id));
+    CREATE TABLE appointment_settings(organization_id INTEGER, visible_week_days SMALLINT[]);
+    INSERT INTO organizations VALUES (1),(2);
+    INSERT INTO role_options VALUES (1,'Specialist',TRUE,FALSE);
+    INSERT INTO position_options VALUES (1,1,'Logoped');
+    INSERT INTO users VALUES (1,1,1,1,'First Specialist','first',TRUE),(2,1,1,1,'Second Specialist','second',TRUE),(3,2,1,NULL,'Other Org','other',TRUE);
+    INSERT INTO clients VALUES (1,1,'Child','Surname','Middle','998901234567'),(2,2,'Other','Child','','998909999999');
+    INSERT INTO appointment_settings VALUES (1,ARRAY[1,2,3,4,5,6,7]::smallint[]);
+  `);
+  for (const file of ["20261023_000001_caregivers.sql", "20261023_000002_internal_lessons.sql", "20261023_000004_internal_lesson_journal.sql",
+    "20261023_000005_journal_editor.sql", "20261023_000006_optional_caregiver_contact.sql", "20261024_000002_internal_lesson_actions.sql", "20261024_000003_remove_internal_lesson_undo.sql"]) {
+    await db.exec(await readFile(new URL(`../database/migrations/${file}`, import.meta.url), "utf8"));
+  }
+  await db.exec(`INSERT INTO internal_lesson_clients(organization_id,client_id) VALUES (1,1),(2,2);
+    INSERT INTO internal_lessons(organization_id,client_id,specialist_id,week_days) VALUES (1,1,1,ARRAY[1,3,5]::smallint[]);`);
+  if (beforeMigration) await beforeMigration(db);
+  await db.exec(await readFile(new URL("../database/migrations/20261214_000001_internal_lesson_calendar.sql", import.meta.url), "utf8"));
+  return db;
+}
+
+test("migration preserves old journal entries and attaches existing current-week marks without rewriting audit events", async (t) => {
+  const db = await fixture(t, async (connection) => {
+    for (const date of [shiftBotDate(week,-7),week]) {
+      const {rows}=await connection.query(`INSERT INTO internal_lesson_completions
+        (organization_id,lesson_id,client_id,specialist_id,source_lesson_id,source_client_id,source_specialist_id,
+         schedule_date,client_name,specialist_name,completed,version)
+        VALUES (1,1,1,1,1,1,1,$1::date,'Original child','Original specialist',TRUE,1) RETURNING id`,[date]);
+      await connection.query(`INSERT INTO internal_lesson_journal_events(organization_id,completion_id,completed,version,actor_name)
+        VALUES (1,$1,TRUE,1,'Original actor')`,[rows[0].id]);
+    }
+  });
+  const entries=(await db.query("SELECT schedule_date::text AS date,occurrence_id,completed,client_name FROM internal_lesson_completions ORDER BY schedule_date")).rows;
+  assert.equal(entries.length,2);
+  assert.equal(entries[0].occurrence_id,null);
+  assert.ok(entries[1].occurrence_id);
+  assert.ok(entries.every(row=>row.completed && row.client_name==='Original child'));
+  assert.equal((await list(db)).find(row=>row.scheduleDate===week).completed,true);
+  assert.equal((await list(db,shiftBotDate(week,-7))).length,0);
+  assert.equal((await db.query("SELECT COUNT(*)::integer AS count FROM internal_lesson_journal_events WHERE actor_name='Original actor'")).rows[0].count,2);
+});
+async function list(db, date = week) {
+  return (await listInternalLessonCalendar({ organizationId: 1, clientId: 1, dateFrom: date, dateTo: shiftBotDate(date, 6), db })).items;
+}
+async function action(db, row, kind, extra = {}) {
+  await db.exec("BEGIN");
+  try {
+    const result = await performCalendarAction({ organizationId: 1, db, action: {
+      kind, weekStart: calendarWeek(row?.scheduleDate || week), items: row ? [{ id: row.id, revision: row.revision }] : undefined, ...extra
+    } });
+    await db.exec("COMMIT");
+    return result;
+  } catch (error) { await db.exec("ROLLBACK"); throw error; }
+}
+
+test("migration retains current week, omits invented old pending weeks, and repeats with stable identities", async (t) => {
+  const db = await fixture(t);
+  assert.equal((await list(db)).length, 3);
+  assert.equal((await list(db, shiftBotDate(week, -7))).length, 0);
+  const future = await list(db, nextWeek);
+  assert.equal(future.length, 3);
+  assert.deepEqual((await list(db, nextWeek)).map(row => row.id), future.map(row => row.id));
+  assert.ok(future.every(row => row.completed === false && row.scheduleDate >= nextWeek));
+  const other = await listInternalLessonCalendar({ organizationId: 2, clientId: 1, dateFrom: week, dateTo: shiftBotDate(week, 6), db });
+  assert.equal(other.items.length, 0);
+});
+
+test("future edits split the series at the selected date and retain prior planned lessons", async (t) => {
+  const db = await fixture(t);
+  const original = await list(db);
+  const future = await list(db, nextWeek);
+  await action(db, future[0], "update", { scope: "future", input: { clientId: 1, specialistId: 2, weekDays: [2,4] } });
+  assert.deepEqual((await list(db)).map(row => [row.id,row.specialistId,row.scheduleDate]), original.map(row => [row.id,row.specialistId,row.scheduleDate]));
+  assert.deepEqual((await list(db, nextWeek)).map(row => [row.specialistId,row.weekDays[0]]), [[2,2],[2,4]]);
+  assert.deepEqual((await list(db, shiftBotDate(nextWeek,7))).map(row => row.weekDays[0]), [2,4]);
+});
+
+test("single deletion is persistent, leaves the series running and accepts past pending lessons", async (t) => {
+  const db = await fixture(t);
+  const future = await list(db, nextWeek);
+  await action(db, future[0], "delete", { scope: "single" });
+  assert.equal((await list(db, nextWeek)).length, 2);
+  assert.equal((await list(db, shiftBotDate(nextWeek,7))).length, 3);
+  const yesterday = shiftBotDate(botToday(), -1);
+  const past = await db.query(`INSERT INTO internal_lesson_occurrences
+    (organization_id,series_id,source_lesson_id,client_id,specialist_id,schedule_date,client_name,specialist_name)
+    VALUES (1,1,1,1,1,$1::date,'Child','Specialist') ON CONFLICT (organization_id,source_lesson_id,schedule_date)
+    DO UPDATE SET removed = FALSE RETURNING id,revision,schedule_date::text AS "scheduleDate"`, [yesterday]);
+  await action(db, past.rows[0], "delete", { scope: "single" });
+  assert.equal((await db.query("SELECT removed FROM internal_lesson_occurrences WHERE id=$1", [past.rows[0].id])).rows[0].removed, true);
+});
+
+test("completion protects edits and deletion; deleting the mark makes the dated lesson pending again", async (t) => {
+  const db = await fixture(t);
+  const today = botToday();
+  const dow = new Date(`${today}T12:00:00Z`).getUTCDay() || 7;
+  await action(db, null, "create", { input: { clientId: 1, specialistId: 1, weekDays: [dow] } });
+  const row = (await list(db)).find(item => item.scheduleDate === today);
+  const completion = { organizationId: 1, specialistId: 1, lessonId: row.id, expectedClientId: 1, date: today, completed: true, telegramUserId: 10, db };
+  await db.exec("BEGIN"); const mark = await setInternalLessonCompletion(completion); await db.exec("COMMIT");
+  assert.equal((await list(db)).find(item => item.id === row.id).completed, true);
+  await assert.rejects(action(db, row, "delete", { scope: "single" }), /LESSON_COMPLETED/);
+  await assert.rejects(action(db, row, "update", { scope: "future", input: { clientId: 1,specialistId: 2,weekDays: [dow] } }), /LESSON_COMPLETED/);
+  await assert.rejects(db.query("UPDATE internal_lesson_occurrences SET removed=TRUE WHERE id=$1", [row.id]), /LESSON_COMPLETED/);
+  // The journal delete operation clears completion and appends an audit event; its row is retained.
+  await db.exec("BEGIN");
+  await undoHistoricalInternalLesson({ organizationId: 1, specialistId: 1, completionId: mark.id, date: today, telegramUserId: 10, db });
+  await db.exec("COMMIT");
+  assert.equal((await list(db)).find(item => item.id === row.id).completed, false);
+  await action(db, row, "delete", { scope: "single" });
+  assert.ok(!(await list(db)).some(item => item.id === row.id));
+  assert.equal((await db.query("SELECT COUNT(*)::integer AS count FROM internal_lesson_completions")).rows[0].count, 1);
+});
+
+test("removing a roster child stops future pending plans but preserves completed and historical occurrences", async (t) => {
+  const db = await fixture(t);
+  const connect = pool.connect;
+  pool.connect = async () => ({ query: (sql, params) => db.query(sql, params), release() {} });
+  t.after(() => { pool.connect = connect; });
+  await list(db, nextWeek);
+  const today=botToday(), dow=new Date(`${today}T12:00:00Z`).getUTCDay() || 7;
+  await action(db,null,"create",{input:{clientId:1,specialistId:1,weekDays:[dow]}});
+  const marked=(await list(db)).find(row=>row.scheduleDate===today);
+  await db.exec("BEGIN");
+  await setInternalLessonCompletion({organizationId:1,specialistId:1,lessonId:marked.id,expectedClientId:1,date:today,completed:true,telegramUserId:10,db});
+  await db.exec("COMMIT");
+  await deleteCaregiver({organizationId:1,id:1});
+  assert.equal((await list(db,nextWeek)).length,0);
+  const retained=await list(db);
+  assert.ok(retained.some(row=>row.id===marked.id && row.completed));
+  assert.ok(retained.every(row=>row.completed || row.scheduleDate<today));
+  assert.equal((await db.query("SELECT COUNT(*)::integer AS count FROM internal_lesson_completions WHERE completed")).rows[0].count,1);
+  await db.query("DELETE FROM clients WHERE organization_id=1 AND id=1");
+  assert.equal((await db.query("SELECT COUNT(*)::integer AS count FROM internal_lesson_occurrences WHERE client_id=1")).rows[0].count,0);
+  assert.equal((await db.query("SELECT COUNT(*)::integer AS count FROM internal_lesson_completions WHERE completed")).rows[0].count,1);
+});
+
+test("bulk series actions deduplicate selected occurrences, preserve old weeks, and reject stale revisions", async (t) => {
+  const db = await fixture(t);
+  const old = await list(db);
+  const future = await list(db, nextWeek);
+  await action(db, future[0], "bulkUpdate", { scope: "future", items: future.map(row=>({id:row.id,revision:row.revision})), specialistId:2 });
+  assert.equal((await list(db,nextWeek)).length,3);
+  assert.ok((await list(db,nextWeek)).every(row=>row.specialistId===2));
+  assert.deepEqual((await list(db)).map(row=>row.id),old.map(row=>row.id));
+  await assert.rejects(action(db, future[0], "delete"), /DATA_CHANGED/);
+  const current=await list(db,nextWeek);
+  await action(db,current[0],"bulkDelete",{scope:"future",items:current.map(row=>({id:row.id,revision:row.revision}))});
+  assert.equal((await list(db,nextWeek)).length,0);
+  assert.equal((await list(db,shiftBotDate(nextWeek,7))).length,0);
+  assert.equal((await list(db)).length,3);
+});
+
+test("single drag moves only its dated occurrence; editing an old series preserves the newer successor's end boundary", async (t) => {
+  const db = await fixture(t);
+  const future=await list(db,nextWeek);
+  await action(db,future[0],"move",{fromDay:1,toDay:2});
+  const moved=(await list(db,nextWeek)).find(row=>row.id===future[0].id);
+  assert.equal(moved.weekDays[0],2);
+  assert.deepEqual((await list(db,shiftBotDate(nextWeek,7))).map(row=>row.weekDays[0]),[1,3,5]);
+  await action(db,moved,"update",{scope:"future",input:{clientId:1,specialistId:2,weekDays:[2]}});
+  const old=(await list(db))[0];
+  await action(db,old,"update",{scope:"future",input:{clientId:1,specialistId:2,weekDays:[3]}});
+  assert.deepEqual((await list(db,nextWeek)).map(row=>row.weekDays[0]),[2]);
+  assert.deepEqual((await list(db,shiftBotDate(nextWeek,7))).map(row=>row.weekDays[0]),[2]);
+});

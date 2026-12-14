@@ -1,6 +1,7 @@
 import pool from "../../config/db.js";
 import { executeTransaction } from "../../lib/db-utils.js";
 import { isBotDate, botToday } from "../telegram-bot/telegram-calendar.js";
+import { ensureInternalLessonCalendar } from "./internal-lesson-calendar.service.js";
 
 function fail(message, statusCode = 400) { throw Object.assign(new Error(message), { statusCode }); }
 
@@ -27,27 +28,29 @@ export async function setInternalLessonCompletion({ organizationId, specialistId
   if (!isBotDate(date) || !Number.isInteger(lessonId) || lessonId <= 0 || lessonId > 2147483647 || typeof completed !== "boolean") fail("INVALID_COMPLETION");
   if (date > botToday()) fail("FUTURE_LESSON");
   if (!Number.isInteger(expectedClientId) || expectedClientId <= 0 || expectedClientId > 2147483647) fail("STALE_LESSON", 409);
+  await ensureInternalLessonCalendar({ organizationId, throughDate: date, db });
   await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`internal-completion:${organizationId}:${lessonId}:${date}`]);
   const { rows: lessons } = await db.query(
-    `SELECT l.id, l.client_id, l.specialist_id, concat_ws(' ', c.first_name, c.last_name, c.middle_name) AS client_name,
+    `SELECT l.id, l.series_id, l.source_lesson_id, l.client_id, l.specialist_id, concat_ws(' ', c.first_name, c.last_name, c.middle_name) AS client_name,
       COALESCE(NULLIF(TRIM(u.full_name), ''), u.username) AS specialist_name, COALESCE(p.label, '') AS position_name
-     FROM internal_lessons l JOIN clients c ON c.organization_id = l.organization_id AND c.id = l.client_id
+     FROM internal_lesson_occurrences l JOIN clients c ON c.organization_id = l.organization_id AND c.id = l.client_id
      JOIN users u ON u.organization_id = l.organization_id AND u.id = l.specialist_id
      LEFT JOIN position_options p ON p.id = u.position_id
      WHERE l.organization_id = $1 AND l.id = $2 AND l.specialist_id = $3
-       AND EXTRACT(ISODOW FROM $4::date)::smallint = ANY(l.week_days) AND COALESCE(u.is_active, TRUE)
-     FOR SHARE OF l, c, u`, [organizationId, lessonId, specialistId, date]
+       AND l.schedule_date = $4::date AND NOT l.removed AND COALESCE(u.is_active, TRUE)
+     FOR UPDATE OF l`, [organizationId, lessonId, specialistId, date]
   );
   const lesson = lessons[0];
   if (!lesson) fail("LESSON_NOT_FOUND", 404);
   if (lesson.client_id !== expectedClientId) fail("STALE_LESSON", 409);
   const { rows } = await db.query(`INSERT INTO internal_lesson_completions
     (organization_id, lesson_id, client_id, specialist_id, source_lesson_id, source_client_id, source_specialist_id,
-     schedule_date, client_name, specialist_name, position_name)
-    VALUES ($1,$2,$3,$4,$2,$3,$4,$5::date,$6,$7,$8)
+     schedule_date, client_name, specialist_name, position_name, occurrence_id)
+    VALUES ($1,$9,$3,$4,$10,$3,$4,$5::date,$6,$7,$8,$2)
     ON CONFLICT (organization_id, source_lesson_id, source_client_id, source_specialist_id, schedule_date)
-    DO UPDATE SET source_lesson_id = EXCLUDED.source_lesson_id RETURNING *`,
-    [organizationId, lessonId, lesson.client_id, specialistId, date, lesson.client_name, lesson.specialist_name, lesson.position_name]);
+    DO UPDATE SET occurrence_id = EXCLUDED.occurrence_id RETURNING *`,
+    [organizationId, lessonId, lesson.client_id, specialistId, date, lesson.client_name, lesson.specialist_name, lesson.position_name,
+      lesson.series_id, lesson.source_lesson_id]);
   return recordChange(db, { organizationId, entry: rows[0], completed, actorTelegramId: telegramUserId, actorName: lesson.specialist_name });
 }
 

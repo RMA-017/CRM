@@ -29,8 +29,10 @@ export async function getInternalLessonOptions({ organizationId, db = pool }) {
        COALESCE((SELECT string_agg(cg.full_name, ', ' ORDER BY cg.full_name)
          FROM caregiver_clients cc JOIN caregivers cg ON cg.organization_id = cc.organization_id AND cg.id = cc.caregiver_id
          WHERE cc.organization_id = c.organization_id AND cc.client_id = c.id), '') AS "caregiverName"
-       FROM internal_lesson_clients e JOIN clients c ON c.organization_id = e.organization_id AND c.id = e.client_id
-       WHERE e.organization_id = $1 ORDER BY LOWER(c.last_name), LOWER(c.first_name), c.id`, [organizationId]
+       FROM clients c WHERE c.organization_id = $1 AND (
+         EXISTS (SELECT 1 FROM internal_lesson_clients e WHERE e.organization_id = c.organization_id AND e.client_id = c.id)
+         OR EXISTS (SELECT 1 FROM internal_lesson_occurrences o WHERE o.organization_id = c.organization_id AND o.client_id = c.id AND NOT o.removed))
+       ORDER BY LOWER(c.last_name), LOWER(c.first_name), c.id`, [organizationId]
   );
   // Keep inactive specialists with existing lessons visible; new assignments require active specialists.
   const specialists = await db.query(
@@ -40,6 +42,7 @@ export async function getInternalLessonOptions({ organizationId, db = pool }) {
        WHERE u.organization_id = $1 AND (
          (COALESCE(u.is_active, TRUE) AND r.is_active AND ${SPECIALIST_FILTER})
          OR EXISTS (SELECT 1 FROM internal_lessons l WHERE l.organization_id = u.organization_id AND l.specialist_id = u.id)
+         OR EXISTS (SELECT 1 FROM internal_lesson_occurrences o WHERE o.organization_id = u.organization_id AND o.specialist_id = u.id AND NOT o.removed)
        ) ORDER BY LOWER(COALESCE(NULLIF(TRIM(u.full_name), ''), u.username)), u.id`, [organizationId]
   );
   return { clients: clients.rows, specialists: specialists.rows, weekDays: await getInternalLessonWeekDays(organizationId, db) };

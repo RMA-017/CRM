@@ -3,6 +3,7 @@ import { hasPermission } from "../users/access.service.js";
 import { PERMISSIONS } from "../users/users.constants.js";
 import { deleteInternalLesson, getInternalLessonOptions, listInternalLessons, normalizeInternalLesson, saveInternalLesson } from "./internal-lessons.service.js";
 import { lessonActionPermission, performLessonAction } from "./internal-lesson-actions.service.js";
+import { listInternalLessonCalendar, performCalendarAction } from "./internal-lesson-calendar.service.js";
 
 const positiveId = { type: "integer", minimum: 1, maximum: 2147483647 };
 const params = { type: "object", required: ["id"], properties: { id: positiveId } };
@@ -24,6 +25,9 @@ export default async function internalLessonsRoutes(fastify) {
         return await action(request, reply);
       } catch (error) {
         if (["42P01", "42703"].includes(error.code)) return reply.status(503).send({ message: "MIGRATION_REQUIRED" });
+        if (error.message === "LESSON_COMPLETED") return reply.status(409).send({ message: "LESSON_COMPLETED" });
+        if (error.message === "CALENDAR_REQUIRED") return reply.status(409).send({ message: "CALENDAR_REQUIRED" });
+        if (error.code === "23505") return reply.status(409).send({ message: "DAY_ALREADY_ASSIGNED" });
         if (error.code === "23503") return reply.status(409).send({ message: "DATA_CHANGED" });
         if (error.statusCode) return reply.status(error.statusCode).send({ message: error.message });
         request.log.error({ err: error }, "Internal lesson operation failed");
@@ -33,6 +37,30 @@ export default async function internalLessonsRoutes(fastify) {
   }
   const config = { rateLimit: fastify.apiRateLimit };
   const days = { type: "array", minItems: 1, maxItems: 7, uniqueItems: true, items: { type: "integer", minimum: 1, maximum: 7 } };
+  const date = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" };
+  const calendarQuery = { type: "object", additionalProperties: false, properties: {
+    clientId: positiveId, specialistId: positiveId, dateFrom: date, dateTo: date
+  } };
+  fastify.get("/calendar", { config, schema: { querystring: calendarQuery } }, handler(PERMISSIONS.INTERNAL_LESSONS_READ,
+    (request) => listInternalLessonCalendar({ organizationId: request.authContext.organizationId, ...request.query })));
+  fastify.get("/calendar/export", { config, schema: { querystring: calendarQuery } }, handler(PERMISSIONS.INTERNAL_LESSONS_READ,
+    (request) => listInternalLessonCalendar({ organizationId: request.authContext.organizationId, ...request.query, exportAll: true })));
+  fastify.post("/calendar/actions", { config, schema: { body: {
+    type: "object", additionalProperties: false, required: ["kind", "weekStart"], properties: {
+      kind: { enum: ["create", "update", "delete", "move", "bulkUpdate", "bulkDelete"] }, weekStart: date,
+      scope: { enum: ["single", "future"] }, input: body,
+      items: { type: "array", minItems: 1, maxItems: 1000, items: { type: "object", additionalProperties: false,
+        required: ["id", "revision"], properties: { id: positiveId, revision: positiveId } } },
+      fromDay: days.items, toDay: days.items, specialistId: positiveId, weekDays: days,
+      addDays: { ...days, minItems: 0 }, removeDays: { ...days, minItems: 0 }
+    }, allOf: [
+      { if: { properties: { kind: { const: "create" } } }, then: { required: ["input"] }, else: { required: ["items"] } },
+      { if: { properties: { kind: { const: "update" } } }, then: { required: ["input"] } },
+      { if: { properties: { kind: { const: "move" } } }, then: { required: ["fromDay", "toDay"] } },
+      { if: { properties: { kind: { enum: ["update", "delete", "move"] } } }, then: { properties: { items: { type: "array", maxItems: 1 } } } }
+    ]
+  } } }, async (request, reply) => handler(lessonActionPermission(request.body.kind), (req) =>
+    performCalendarAction({ organizationId: req.authContext.organizationId, action: req.body }))(request, reply));
   fastify.post("/actions", { config, schema: { body: {
     type: "object", additionalProperties: false, required: ["kind"],
     properties: { kind: { enum: ["create", "update", "delete", "move", "bulkUpdate", "bulkDelete"] }, input: body,
