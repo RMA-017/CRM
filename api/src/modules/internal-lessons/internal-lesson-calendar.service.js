@@ -3,6 +3,7 @@ import { executeTransaction } from "../../lib/db-utils.js";
 import { botToday, isBotDate, shiftBotDate } from "../telegram-bot/telegram-calendar.js";
 import { normalizeInternalLesson } from "./internal-lessons.service.js";
 import { validateLesson, lessonActionPermission } from "./internal-lesson-actions.service.js";
+import { attachLessonNormWarnings } from "./internal-lesson-norms.service.js";
 
 function fail(code, statusCode = 409) { throw Object.assign(new Error(code), { statusCode }); }
 export function calendarWeek(date) {
@@ -36,7 +37,8 @@ export async function listInternalLessonCalendar({ organizationId, clientId = nu
     WHERE o.organization_id = $1 AND NOT o.removed AND o.schedule_date BETWEEN $2::date AND $3::date
       AND ($4::integer IS NULL OR o.client_id = $4) AND ($5::integer IS NULL OR o.specialist_id = $5)
     ORDER BY o.schedule_date, o.id`, [organizationId, dateFrom, dateTo, clientId, specialistId]);
-  return { items: rows.map((row) => ({ ...row, completionByDay: { [row.weekDays[0]]: row.completed } })), dateFrom, dateTo };
+  const items = await attachLessonNormWarnings({ organizationId, items: rows, dateFrom, dateTo, db });
+  return { items: items.map((row) => ({ ...row, completionByDay: { [row.weekDays[0]]: row.completed } })), dateFrom, dateTo };
 }
 
 async function insertSeries(db, organizationId, input, start, end = null) {

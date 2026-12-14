@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { getInternalLessonCards, getInternalLessonDaySummary, toggleInternalLessonDay, changeInternalLessonFilter, internalLessonWeek, shiftInternalLessonDate, formatInternalLessonDate } from "../src/pages/profile/internal-lessons.helpers.js";
+import { getInternalLessonCards, getInternalLessonDaySummary, toggleInternalLessonDay, changeInternalLessonFilter, internalLessonWeek, shiftInternalLessonDate, formatInternalLessonDate, toggleInternalLessonSeriesSelection } from "../src/pages/profile/internal-lessons.helpers.js";
 import { useProfileAccess } from "../src/pages/profile/useProfileAccess.js";
 
 test("dated school weeks and labels cross month and year boundaries correctly", () => {
@@ -10,6 +10,30 @@ test("dated school weeks and labels cross month and year boundaries correctly", 
   assert.equal(shiftInternalLessonDate("2026-12-28", 7), "2027-01-04");
   assert.equal(formatInternalLessonDate("2027-01-03"), "03.01.2027");
   assert.equal(formatInternalLessonDate("2027-01-03", true), "03.01");
+});
+
+test("one click selects a matching recurring lesson across weekdays without selecting independent or completed cards",()=>{
+  const first={id:1,seriesId:10,clientId:4,specialistId:8,completed:false};
+  const items=[first,{...first,id:2},{...first,id:3,completed:true},{...first,id:4,seriesId:11},
+    {...first,id:5,clientId:9},{...first,id:6,specialistId:9}];
+  assert.deepEqual(toggleInternalLessonSeriesSelection(items,first,[]),[1,2]);
+  assert.deepEqual(toggleInternalLessonSeriesSelection(items,first,[1,2,4]),[4]);
+  assert.deepEqual(toggleInternalLessonSeriesSelection(items,items[3],[1,2]),[1,2,4]);
+  assert.deepEqual(toggleInternalLessonSeriesSelection(items,items[2],[]),[]);
+  const detached=[{...first,seriesId:null},{...first,id:2,seriesId:null}];
+  assert.deepEqual(toggleInternalLessonSeriesSelection(detached,detached[0],[]),[1]);
+});
+
+test("lesson norm management has its own access while warnings do not require that permission",()=>{
+  let access;
+  function Probe({permissions}) {access=useProfileAccess({permissions},"lesson-norms");return React.createElement("div");}
+  renderToStaticMarkup(React.createElement(Probe,{permissions:["appointments.internal-lessons.read"]}));
+  assert.equal(access.lessonNormsAccess.read,false);
+  assert.equal(access.canAccessForcedView,false);
+  renderToStaticMarkup(React.createElement(Probe,{permissions:["appointments.lesson-norms.read","appointments.lesson-norms.update"]}));
+  assert.deepEqual(access.lessonNormsAccess,{read:true,update:true});
+  assert.equal(access.canAccessForcedView,true);
+  assert.equal(access.hasAppointmentsMenuAccess,true);
 });
 
 test("every day initially has five clickable places and grows beyond five lessons", () => {

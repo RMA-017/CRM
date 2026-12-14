@@ -32,8 +32,8 @@ function AppointmentPlannerPanel({
             id="appointmentBulkCancelToggle"
             type="button"
             className="header-btn appointment-bulk-cancel-toggle"
-            aria-label={translate("Bulk cancel specialist lessons")}
-            title={translate("Bulk cancel specialist lessons")}
+            aria-label={translate("Bulk cancel lessons")}
+            title={translate("Bulk cancel lessons")}
             disabled={!canUpdateAppointments}
             onClick={() => schedulerRef.current?.openSpecialistBulkCancelModal?.()}
           >

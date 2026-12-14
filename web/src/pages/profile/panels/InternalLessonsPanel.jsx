@@ -7,11 +7,13 @@ import InternalLessonBulkEditor from "./InternalLessonBulkEditor.jsx";
 import { useI18n } from "../../../i18n/I18nProvider.jsx";
 import { apiFetch, readApiResponseData } from "../../../lib/api.js";
 import { buildExportFilename, exportExcelWorkbook } from "../../../lib/excel-export.js";
-import { changeInternalLessonFilter, getInternalLessonCards, getInternalLessonDaySummary, toggleInternalLessonDay, internalLessonWeek, shiftInternalLessonDate, formatInternalLessonDate } from "../internal-lessons.helpers.js";
+import { changeInternalLessonFilter, getInternalLessonCards, getInternalLessonDaySummary, toggleInternalLessonDay, internalLessonWeek, shiftInternalLessonDate, formatInternalLessonDate, toggleInternalLessonSeriesSelection } from "../internal-lessons.helpers.js";
 import "../../../css/components/internal-lessons.css";
 
 const TEXT = {
   uz: {
+    cardClickHint: "Bir marta bosish — shu darslarni tanlash. Ikki marta bosish yoki Enter — tahrirlash.",
+    normLimit: "norma", normWeek: "bu haftada", normExceeded: "Haftalik norma oshmoqda", normCheckFailed: "Normani tekshirib bo‘lmadi.",
     single: "Faqat shu dars", future: "Shu va keyingi darslar", scope: "Qo‘llash",
     completedLocked: "Dars belgilangan. Avval jurnaldagi belgini o‘chiring.",
     seriesEnded: "Bu takroriy jadval tugatilgan. Keyingi haftadagi amaldagi darsni tanlang.",
@@ -42,6 +44,8 @@ const TEXT = {
       DATA_CHANGED: "Ma’lumotlar o‘zgargan. Jadvalni yangilang.", "Forbidden.": "Bu amal uchun ruxsat yo‘q." }
   },
   ru: {
+    cardClickHint: "Один щелчок — выбрать связанные занятия. Двойной щелчок или Enter — изменить занятие.",
+    normLimit: "норма", normWeek: "за неделю", normExceeded: "Недельная норма превышена", normCheckFailed: "Не удалось проверить норму.",
     single: "Только это занятие", future: "Это и последующие занятия", scope: "Применить",
     completedLocked: "Занятие отмечено. Сначала удалите отметку в журнале.",
     seriesEnded: "Это повторение уже завершено. Выберите актуальное занятие в следующей неделе.",
@@ -80,8 +84,27 @@ async function request(path, options = {}) {
   return data;
 }
 
-function LessonEditor({ form, setForm, options, ui, access, saving, error, onSave, onDelete, onClose }) {
+function normWarningText(ui, warning) {
+  return `${warning.position}: ${ui.normLimit} ${warning.limit}, ${ui.normWeek} ${warning.total}`;
+}
+
+function LessonEditor({ form, setForm, options, ui, access, saving, error, weekStart, onSave, onDelete, onClose }) {
   const dialogRef = useRef(null);
+  const [normWarning,setNormWarning]=useState(null);
+  const [normCheckFailed,setNormCheckFailed]=useState(false);
+  useEffect(()=>{
+    setNormWarning(null);setNormCheckFailed(false);
+    if(!form.clientId || !form.specialistId || !form.weekDays.length || form.completed || weekStart!==internalLessonWeek()) return undefined;
+    const controller=new AbortController();
+    const timer=setTimeout(()=>{
+      request("/norms/preview",{method:"POST",signal:controller.signal,headers:{"Content-Type":"application/json"},body:JSON.stringify({
+        clientId:Number(form.clientId),specialistId:Number(form.specialistId),weekDays:form.weekDays,weekStart,
+        ...(form.id?{lessonId:form.id,scope:form.scope}:{})
+      })}).then(data=>{if(!controller.signal.aborted)setNormWarning(data.warning);})
+        .catch(()=>{if(!controller.signal.aborted)setNormCheckFailed(true);});
+    },200);
+    return()=>{clearTimeout(timer);controller.abort();};
+  },[form.clientId,form.specialistId,form.weekDays,form.scope,form.id,form.completed,weekStart]);
   const titleId = "internalLessonEditorTitle";
   useEffect(() => { dialogRef.current?.showModal(); }, []);
   const editable = !form.completed && (form.id ? access.update : access.create);
@@ -89,6 +112,11 @@ function LessonEditor({ form, setForm, options, ui, access, saving, error, onSav
   const specialistOptions = options.specialists.filter((s) => s.isActive || s.id === Number(form.specialistId));
   return createPortal(
     <dialog className="internal-lesson-dialog" ref={dialogRef} aria-labelledby={titleId}
+      onClick={(event) => {
+        if (saving || event.target !== event.currentTarget) return;
+        const rect = event.currentTarget.getBoundingClientRect();
+        if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) onClose();
+      }}
       onCancel={(event) => { event.preventDefault(); if (!saving) onClose(); }}>
       <form onSubmit={onSave}>
         <div className="all-users-head"><h3 id={titleId}>{form.id ? ui.edit : ui.add}</h3>
@@ -122,6 +150,8 @@ function LessonEditor({ form, setForm, options, ui, access, saving, error, onSav
             {ui.dayNames[day]}{options.weekDays.includes(day) ? "" : ` (${ui.closed})`}
           </label>)}
         </fieldset>
+        {normWarning && <p role="status" className="internal-lesson-norm-hint">{ui.normExceeded}: {normWarningText(ui,normWarning)}</p>}
+        {normCheckFailed && <p role="status" className="internal-lesson-norm-hint">{ui.normCheckFailed}</p>}
         {form.id && form.weekDays.length === 0 && <p role="status" className="internal-lesson-error">{ui.emptyDays}</p>}
         <div className="internal-lesson-editor-actions">
           {form.id && !form.completed && form.weekDays.length > 0 && access.delete && <ActionIconButton type="button" className="header-btn internal-lesson-delete" disabled={saving}
@@ -283,17 +313,27 @@ export default function InternalLessonsPanel({ access, onClose }) {
 
   function renderCard(item, index, day) {
     const cardLabel = item ? specialistMode ? item.clientName : showPositions ? item.positionName || "—" : item.specialistName : "";
-    return item ? <button type="button" key={item.id} className={`internal-lesson-card ${item.completionByDay?.[day] ? "is-confirmed" : "is-pending"} ${selectionMode && selected.includes(item.id) ? "is-selected" : ""}`}
+    return item ? <button type="button" key={item.id} className={`internal-lesson-card ${item.completionByDay?.[day] ? "is-confirmed" : "is-pending"} ${item.normWarning ? "has-norm-warning" : ""} ${selectionMode && selected.includes(item.id) ? "is-selected" : ""}`}
       disabled={saving} draggable={access.update && !item.completed && !saving && !selectionMode}
       aria-pressed={selectionMode ? selected.includes(item.id) : undefined}
       onDragStart={(event) => { drag.current = { id: item.id, revision: item.revision, day }; event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", String(item.id)); }}
       onDragEnd={() => { drag.current = null; setDragOverDay(null); suppressClickUntil.current = Date.now() + 300; }}
       aria-label={`${ui.edit}: ${item.clientName}, ${item.specialistName}, ${ui.dayNames[day]}, ${item.completionByDay?.[day] ? ui.confirmed : ui.pending}`}
-      onClick={() => { if (Date.now() < suppressClickUntil.current) return;
-        if (selectionMode && item.completed) { setActionError(ui.completedLocked); return; }
-        if (selectionMode) setSelected((current) => current.includes(item.id) ? current.filter((id) => id !== item.id) : [...current, item.id]);
-        else openEditor(day, item); }}>
+      aria-description={ui.cardClickHint}
+      onClick={(event) => {
+        if (Date.now() < suppressClickUntil.current || event.detail > 1 || item.completed || !(access.update || access.delete)) return;
+        setSelectionMode(true);
+        setSelected((current) => toggleInternalLessonSeriesSelection(items, item, current));
+      }}
+      onDoubleClick={() => {
+        if (Date.now() < suppressClickUntil.current) return;
+        setSelected([]); setSelectionMode(false); setActionError(""); openEditor(day, item);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") { event.preventDefault(); setSelected([]); setSelectionMode(false); openEditor(day, item); }
+      }}>
       <strong title={item && !specialistMode ? [item.specialistName, item.positionName].filter(Boolean).join(" · ") : cardLabel}>{cardLabel}</strong>
+      {item.normWarning && <span className="internal-lesson-norm-warning" title={normWarningText(ui,item.normWarning)} aria-label={normWarningText(ui,item.normWarning)}>!</span>}
     </button> : <button type="button" key={`empty-${index}`} className="internal-lesson-card is-empty"
       disabled={!access.create} aria-label={`${ui.add}: ${ui.dayNames[day]}, ${index + 1}`}
       onClick={() => openEditor(day)}><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M12 5v14M5 12h14" /></svg></button>;
@@ -373,7 +413,7 @@ export default function InternalLessonsPanel({ access, onClose }) {
         <div className="internal-lesson-editor-actions"><ActionIconButton type="submit" className="btn" disabled={exporting} label={ui.save} icon="export" /></div>
       </form>
     </CompactDialog>}
-    {form && <LessonEditor form={form} setForm={setForm} options={options} ui={ui} access={access} saving={saving} error={formError}
+    {form && <LessonEditor form={form} setForm={setForm} options={options} ui={ui} access={access} saving={saving} error={formError} weekStart={weekStart}
       onSave={save} onDelete={(event) => save(event, true)}
       onClose={() => setForm(null)} />}
     {bulk && <InternalLessonBulkEditor bulk={bulk} options={options} ui={ui} busy={saving} error={formError}

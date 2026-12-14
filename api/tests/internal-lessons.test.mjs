@@ -219,3 +219,24 @@ test("dated calendar actions enforce separate permissions and reject malformed d
     {...base,kind:"update",input,items:[{id:1,revision:1},{id:2,revision:1}]}
   ]) assert.equal((await app.inject({method:"POST",url:"/api/internal-lessons/calendar/actions",payload})).statusCode,400);
 });
+
+test("schedule readers can preview norms but cannot change organization-wide rules",async(t)=>{
+  const app=await createApp(t,["appointments.internal-lessons.read"],()=>({rows:[]}));
+  assert.equal((await app.inject({method:"GET",url:"/api/internal-lessons/norms"})).statusCode,403);
+  assert.equal((await app.inject({method:"PUT",url:"/api/internal-lessons/norms/1",payload:{weeklyLimit:5}})).statusCode,403);
+  assert.equal((await app.inject({method:"DELETE",url:"/api/internal-lessons/norms/1"})).statusCode,403);
+  const preview=await app.inject({method:"POST",url:"/api/internal-lessons/norms/preview",payload:{weekStart:"2026-12-14",clientId:4,specialistId:8,weekDays:[1]}});
+  assert.equal(preview.statusCode,200);
+  assert.deepEqual(preview.json(),{warning:null});
+});
+
+test("norm management validates integer limits and scopes updates to the authenticated organization",async(t)=>{
+  const app=await createApp(t,["appointments.lesson-norms.update"],(sql,params)=>{
+    assert.ok(sql.includes("INSERT INTO internal_lesson_norms"));
+    assert.deepEqual(params,[7,1,5]);return {rows:[{position_id:1}]};
+  });
+  for(const weeklyLimit of [0,-1,1.5,1001]) {
+    assert.equal((await app.inject({method:"PUT",url:"/api/internal-lessons/norms/1",payload:{weeklyLimit}})).statusCode,400);
+  }
+  assert.equal((await app.inject({method:"PUT",url:"/api/internal-lessons/norms/1",payload:{weeklyLimit:5}})).statusCode,200);
+});

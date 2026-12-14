@@ -2638,6 +2638,7 @@ export async function cancelAppointmentSchedulesForSpecialistRange({
   organizationId,
   actorUserId = null,
   specialistId,
+  clientId = null,
   dateFrom,
   dateTo,
   startTime = null,
@@ -2648,12 +2649,13 @@ export async function cancelAppointmentSchedulesForSpecialistRange({
   await ensureAppointmentStatusHistorySchema();
 
   const normalizedSpecialistId = Number.parseInt(String(specialistId || "").trim(), 10) || 0;
+  const normalizedClientId = Number.parseInt(String(clientId || "").trim(), 10) || 0;
   const normalizedDateFrom = normalizeWorkScheduleDate(dateFrom);
   const normalizedDateTo = normalizeWorkScheduleDate(dateTo);
   const normalizedStartTime = normalizeWorkScheduleTime(startTime) || null;
   const normalizedEndTime = normalizeWorkScheduleTime(endTime) || null;
   const normalizedNote = String(note || "").trim().slice(0, 255);
-  if (!normalizedSpecialistId || !normalizedDateFrom || !normalizedDateTo || normalizedDateFrom > normalizedDateTo) {
+  if ((!normalizedSpecialistId && !normalizedClientId) || !normalizedDateFrom || !normalizedDateTo || normalizedDateFrom > normalizedDateTo) {
     return [];
   }
 
@@ -2686,7 +2688,8 @@ export async function cancelAppointmentSchedulesForSpecialistRange({
          s.is_auto_rolling_repeat
        FROM appointment_schedules s
        WHERE s.organization_id = $1
-         AND s.specialist_id = $2
+         AND ($2::integer IS NULL OR s.specialist_id = $2)
+         AND ($9::integer IS NULL OR s.client_id = $9)
          AND s.appointment_date BETWEEN $3::date AND $4::date
          AND (
            $5::time IS NULL
@@ -2708,6 +2711,8 @@ export async function cancelAppointmentSchedulesForSpecialistRange({
              AND s.end_time > TIMEZONE('Asia/Tashkent', NOW())::time
            )
          )
+       ORDER BY s.id
+       FOR UPDATE OF s
      ),
      updated AS (
        UPDATE appointment_schedules s
@@ -2816,13 +2821,14 @@ export async function cancelAppointmentSchedulesForSpecialistRange({
       ORDER BY u.appointment_date ASC, u.start_time ASC, u.id ASC`,
     [
       organizationId,
-      normalizedSpecialistId,
+      normalizedSpecialistId || null,
       normalizedDateFrom,
       normalizedDateTo,
       normalizedStartTime,
       normalizedEndTime,
       normalizedNote,
-      actorUserId || null
+      actorUserId || null,
+      normalizedClientId || null
     ]
   );
 

@@ -143,7 +143,7 @@ export function useProfilePanels({
   }, [canOpenAppointmentSchedule, openPanel]);
 
   const closeAppointmentPanel = useCallback(() => {
-    closePanel(["internal-lessons", "internal-journal"].includes(mainView) ? mainView : "appointment");
+    closePanel(["internal-lessons", "internal-journal", "lesson-norms"].includes(mainView) ? mainView : "appointment");
   }, [closePanel, mainView]);
 
   const openAppointmentSettingsPanel = useCallback(() => {

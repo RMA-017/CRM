@@ -278,6 +278,13 @@ export const ACCESS_MENU_REGISTRY = deepFreeze([
         ]
       }),
       defineFeature({
+        key: "appointments.lesson_norms", label: "Lesson Norms", sortOrder: 19,
+        permissions: [
+          definePermission({ constantKey: "LESSON_NORMS_READ", code: "appointments.lesson-norms.read", label: "Read Lesson Norms", uiLabel: "Read", sortOrder: 67, actionKey: "read" }),
+          definePermission({ constantKey: "LESSON_NORMS_UPDATE", code: "appointments.lesson-norms.update", label: "Manage Lesson Norms", uiLabel: "Edit", sortOrder: 68, actionKey: "update" })
+        ]
+      }),
+      defineFeature({
         key: "appointments.notifications",
         label: "Appointment Notifications",
         sortOrder: 20,

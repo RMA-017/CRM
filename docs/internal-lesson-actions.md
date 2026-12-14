@@ -23,3 +23,13 @@ node --env-file=.env scripts/migrate.mjs
 The revision counter protects against concurrent edits. Existing read APIs remain for compatibility; legacy rule rewrites are rejected with `CALENDAR_REQUIRED` after migration. Historical applied migrations remain unchanged. Therapy appointment planner behavior is unchanged.
 
 Validation: `pnpm run quality` in `api` and `web`. Calendar tests run the actual migrations, SQL functions and service operations against an isolated PGlite PostgreSQL database without connecting to production.
+
+## Weekly norms
+
+Apply `20261214_000002_internal_lesson_norms.sql` with the same migration command. Appointments → Lesson Norms (`/appointments/lesson-norms`) manages organization-wide per-position weekly limits. Dedicated read/update permissions are granted to active administrator roles by the migration.
+
+Warnings apply only to the current Tashkent week. All nonremoved pending and completed occurrences for the child and position count together across all specialists, before any UI specialist filter is applied. Only the latest additions above the configured limit receive a 14px warning badge and a tooltip with the position, limit and weekly total. Positions without rules are unchecked. Past/future weeks receive no warning.
+
+Recurring rule creation order is retained independently of when a future week is materialized. Cards in the same batch use occurrence insertion order; moving a card between weekdays does not make it newer. Changing its position gives it a new order within the new position.
+
+The lesson editor debounces an advisory projected-total check. It accounts for the edited card or future series replacement, does not count them twice, and never blocks saving. Changing/deleting norms affects warnings only; it does not change lessons, completion marks or journal history.

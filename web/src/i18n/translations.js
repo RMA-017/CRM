@@ -108,6 +108,9 @@ export const MESSAGES = Object.freeze({
 });
 
 export const LITERAL_TRANSLATIONS = Object.freeze([
+  { en: "Lesson Norms", uz: "Norma dars", ru: "Норма занятий" },
+  { en: "Read Lesson Norms", uz: "Dars normalarini ko‘rish", ru: "Просмотр норм занятий" },
+  { en: "Manage Lesson Norms", uz: "Dars normalarini boshqarish", ru: "Управление нормами занятий" },
   { en: "Current client discounts", uz: "Bolaning amaldagi chegirmalari", ru: "Актуальные скидки клиента" },
   { en: "No current client discounts.", uz: "Amaldagi chegirmalar yo‘q.", ru: "Актуальных скидок нет." },
   { en: "Failed to load client discounts.", uz: "Bolaning chegirmalarini yuklab bo‘lmadi.", ru: "Не удалось загрузить скидки клиента." },
@@ -187,6 +190,17 @@ export const LITERAL_TRANSLATIONS = Object.freeze([
   { en: "Show all planner slots", uz: "Barcha dars slotlarini ko'rsatish", ru: "Показать все слоты" },
   { en: "Bulk cancel specialist lessons", uz: "Mutaxassis darslarini ommaviy bekor qilish", ru: "Массово отменить занятия специалиста" },
   { en: "Bulk cancel lessons", uz: "Darslarni ommaviy bekor qilish", ru: "Массовая отмена занятий" },
+  { en: "Select a child or specialist first.", uz: "Avval bola yoki mutaxassisni tanlang.", ru: "Сначала выберите ребёнка или специалиста." },
+  { en: "Close bulk cancel modal", uz: "Ommaviy bekor qilish oynasini yopish", ru: "Закрыть окно массовой отмены" },
+  { en: "Valid date range is required.", uz: "Sana oralig‘ini to‘g‘ri kiriting.", ru: "Укажите корректный период дат." },
+  { en: "Valid date from is required.", uz: "Boshlanish sanasini to‘g‘ri kiriting.", ru: "Укажите корректную начальную дату." },
+  { en: "Valid date to is required.", uz: "Tugash sanasini to‘g‘ri kiriting.", ru: "Укажите корректную конечную дату." },
+  { en: "Date to must be on or after date from.", uz: "Tugash sanasi boshlanish sanasidan oldin bo‘lmasin.", ru: "Конечная дата не должна быть раньше начальной." },
+  { en: "Both start and end time are required.", uz: "Boshlanish va tugash vaqtini birga kiriting.", ru: "Укажите время начала и окончания." },
+  { en: "Invalid time range.", uz: "Vaqt oralig‘i noto‘g‘ri.", ru: "Некорректный интервал времени." },
+  { en: "No appointments matched the selected interval.", uz: "Tanlangan oraliqda bekor qilinadigan darslar topilmadi.", ru: "В выбранном интервале нет занятий для отмены." },
+  { en: "Failed to cancel selected appointments.", uz: "Tanlangan darslarni bekor qilib bo‘lmadi.", ru: "Не удалось отменить выбранные занятия." },
+  { en: "Appointments cancelled.", uz: "Darslar bekor qilindi.", ru: "Занятия отменены." },
   { en: "Close bulk cancel modal", uz: "Ommaviy bekor qilish oynasini yopish", ru: "Закрыть окно массовой отмены" },
   { en: "Cancel lessons", uz: "Bekor qilish", ru: "Отменить" },
   { en: "Date from", uz: "Boshlanish sanasi", ru: "Дата с" },
@@ -1019,6 +1033,11 @@ export const LITERAL_TRANSLATIONS = Object.freeze([
 ]);
 
 export const PATTERN_TRANSLATIONS = Object.freeze([
+  {
+    pattern: /^(\d+)\s+appointments cancelled\.$/i,
+    uz: (_match, count) => `${count} ta dars bekor qilindi.`,
+    ru: (_match, count) => `Отменено занятий: ${count}.`
+  },
   {
     pattern: /^Page\s+(\d+)\s+of\s+(\d+)$/i,
     uz: (_match, page, total) => `${page}-sahifa / ${total}`,

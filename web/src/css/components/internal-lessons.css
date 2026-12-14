@@ -89,6 +89,17 @@
 .internal-lesson-card:hover { border-color: #93b6e8; background: #f0f6ff; }
 .internal-lesson-card.is-pending { border-left-color: rgba(217, 119, 6, 0.7); }
 .internal-lesson-card.is-confirmed { border-left-color: rgba(5, 150, 105, 0.7); }
+.internal-lesson-card.has-norm-warning { position: relative; padding-right: 26px; }
+.internal-lesson-card > .internal-lesson-norm-warning { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; border-radius: 50%; background: #fff0cc; color: #a35c00; font-size: 11px; font-weight: 800; line-height: 1; overflow: visible; flex-shrink: 0; }
+.internal-lesson-norm-hint { margin: 8px 0 0; padding: 6px 8px; border-radius: 6px; background: #fffbeb; color: #92400e; font-size: 12px; line-height: 1.5; }
+.lesson-norms-panel .all-users-table-wrap { max-height: none; }
+.lesson-norms-table { min-width: 0; table-layout: fixed; }
+.lesson-norms-table th:first-child { width: 60%; }
+.lesson-norms-table th:nth-child(2) { width: 22%; }
+.lesson-norms-table th:last-child { width: 18%; }
+.lesson-norms-table td:first-child { overflow-wrap: anywhere; }
+.lesson-norms-actions { display: flex; justify-content: center; gap: 5px; }
+.lesson-norms-actions .action-icon-button { width: 26px; min-width: 26px; height: 26px; padding: 4px; }
 .internal-lesson-card.is-empty { border: 1px dashed #dce3ed; background: transparent; align-items: center; justify-content: center; padding: 0; text-align: center; color: #a5b4c7; }
 .internal-lesson-card.is-empty > svg { display: block; flex-shrink: 0; }
 .internal-lesson-card:disabled { opacity: .45; cursor: default; }

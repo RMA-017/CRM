@@ -54,6 +54,10 @@ export function useProfileAccess(profile, forcedView) {
     update: hasPermissionCode(PERMISSIONS.INTERNAL_LESSONS_UPDATE),
     delete: hasPermissionCode(PERMISSIONS.INTERNAL_LESSONS_DELETE)
   };
+  const lessonNormsAccess = {
+    read: hasPermissionCode(PERMISSIONS.LESSON_NORMS_READ),
+    update: hasPermissionCode(PERMISSIONS.LESSON_NORMS_UPDATE)
+  };
   const internalJournalAccess = {
     read: hasPermissionCode(PERMISSIONS.INTERNAL_JOURNAL_READ),
     update: hasPermissionCode(PERMISSIONS.INTERNAL_JOURNAL_UPDATE)
@@ -289,7 +293,7 @@ export function useProfileAccess(profile, forcedView) {
   const canSendSmsNotifications = canSendSmsNotificationsPermission;
 
   const hasAppointmentsMenuAccess = (
-    canOpenAppointmentSchedule || internalLessonsAccess.read || internalJournalAccess.read
+    canOpenAppointmentSchedule || internalLessonsAccess.read || internalJournalAccess.read || lessonNormsAccess.read
   );
   const hasSettingsMenuAccess = (
     canOpenAppointmentSettings
@@ -370,6 +374,7 @@ export function useProfileAccess(profile, forcedView) {
     if (forcedView === "internal-lessons") {
       return internalLessonsAccess.read;
     }
+    if (forcedView === "lesson-norms") return lessonNormsAccess.read;
     if (forcedView === "internal-journal") {
       return internalJournalAccess.read;
     }
@@ -410,6 +415,7 @@ export function useProfileAccess(profile, forcedView) {
   }, [
     internalLessonsAccess.read,
     internalJournalAccess.read,
+    lessonNormsAccess.read,
     canCreateUsers,
     canOpenAppointmentSchedule,
     canOpenAppointmentSettings,
@@ -442,6 +448,7 @@ export function useProfileAccess(profile, forcedView) {
 
   return {
     internalLessonsAccess,
+    lessonNormsAccess,
     internalJournalAccess,
     canReadUsers,
     canCreateUsers,

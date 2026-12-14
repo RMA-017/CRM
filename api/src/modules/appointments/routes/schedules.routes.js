@@ -2186,12 +2186,13 @@ export function registerAppointmentScheduleRoutes(fastify, context) {
         }
 
         const requestedSpecialistId = parsePositiveIntegerOr(request.body?.specialistId, 0);
+        const clientId = parsePositiveIntegerOr(request.body?.clientId, 0) || null;
         const ownSpecialistUserId = resolveOwnAppointmentSpecialistUserId(access);
         if (ownSpecialistUserId && requestedSpecialistId && requestedSpecialistId !== ownSpecialistUserId) {
           return reply.status(403).send({ message: "Forbidden." });
         }
-        const specialistId = ownSpecialistUserId || requestedSpecialistId;
-        if (!specialistId) {
+        const specialistId = ownSpecialistUserId || requestedSpecialistId || null;
+        if (!specialistId && !clientId) {
           return reply.status(400).send({ field: "specialistId", message: "Specialist is required." });
         }
 
@@ -2230,7 +2231,7 @@ export function registerAppointmentScheduleRoutes(fastify, context) {
           const autoRollingResult = await ensureAutoRollingRecurringSchedulesCoverRange({
             organizationId: access.authContext.organizationId,
             specialistId,
-            clientId: null,
+            clientId,
             classId: null,
             assignedUserId: null,
             dateTo,
@@ -2250,6 +2251,7 @@ export function registerAppointmentScheduleRoutes(fastify, context) {
               organizationId: access.authContext.organizationId,
               actorUserId: access.authContext.userId,
               specialistId,
+              clientId,
               dateFrom,
               dateTo,
               startTime,
@@ -2267,9 +2269,10 @@ export function registerAppointmentScheduleRoutes(fastify, context) {
             data: {
               items,
               statusChangedTo: "cancelled",
-              bulkSpecialistCancellation: true,
-              cancellationScope: "specialist_range",
-              specialistId: String(specialistId),
+              ...(clientId ? { bulkClientCancellation: true, cancellationScope: "client_range" }
+                : { bulkSpecialistCancellation: true, cancellationScope: "specialist_range" }),
+              specialistId: specialistId ? String(specialistId) : null,
+              clientId: clientId ? String(clientId) : null,
               dateFrom,
               dateTo,
               startTime,

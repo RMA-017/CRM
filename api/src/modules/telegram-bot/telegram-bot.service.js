@@ -3043,6 +3043,8 @@ function isBulkSpecialistCancellationNotification({ eventType, notificationConte
   }
   const statusChangedTo = String(notificationContext?.statusChangedTo || "").trim().toLowerCase();
   const cancellationScope = String(notificationContext?.cancellationScope || "").trim().toLowerCase();
+  if (statusChangedTo === "cancelled" && cancellationScope === "client_range"
+    && notificationContext?.bulkClientCancellation === true && items.length > 1) return true;
   return statusChangedTo === "cancelled"
     && cancellationScope === "specialist_range"
     && notificationContext?.bulkSpecialistCancellation === true

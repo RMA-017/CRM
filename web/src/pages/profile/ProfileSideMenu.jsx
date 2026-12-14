@@ -39,6 +39,7 @@ const ProfileSideMenu = memo(forwardRef(function ProfileSideMenu({
   hasAppointmentsMenuAccess,
   canOpenAppointmentSchedule,
   canOpenInternalLessons,
+  canOpenLessonNorms,
   canOpenInternalJournal,
   canOpenAppointmentSettings,
   canOpenTelegramBotSettings,
@@ -229,6 +230,8 @@ const ProfileSideMenu = memo(forwardRef(function ProfileSideMenu({
               >
                 {translate("School / Kindergarten")}
               </button>
+              <button type="button" className="side-submenu-link side-submenu-action" hidden={!canOpenLessonNorms}
+                onClick={() => { closeMenu(); navigate("/appointments/lesson-norms"); }}>{translate("Lesson Norms")}</button>
               <button id="openInternalJournalBtn" type="button" className="side-submenu-link side-submenu-action"
                 hidden={!canOpenInternalJournal} onClick={() => { closeMenu(); navigate("/appointments/internal-journal"); }}>
                 {translate("Internal Lesson Journal")}

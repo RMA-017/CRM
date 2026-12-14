@@ -4,6 +4,7 @@ import { PERMISSIONS } from "../users/users.constants.js";
 import { deleteInternalLesson, getInternalLessonOptions, listInternalLessons, normalizeInternalLesson, saveInternalLesson } from "./internal-lessons.service.js";
 import { lessonActionPermission, performLessonAction } from "./internal-lesson-actions.service.js";
 import { listInternalLessonCalendar, performCalendarAction } from "./internal-lesson-calendar.service.js";
+import { getLessonNorms, saveLessonNorm, deleteLessonNorm, previewLessonNorm } from "./internal-lesson-norms.service.js";
 
 const positiveId = { type: "integer", minimum: 1, maximum: 2147483647 };
 const params = { type: "object", required: ["id"], properties: { id: positiveId } };
@@ -38,6 +39,15 @@ export default async function internalLessonsRoutes(fastify) {
   const config = { rateLimit: fastify.apiRateLimit };
   const days = { type: "array", minItems: 1, maxItems: 7, uniqueItems: true, items: { type: "integer", minimum: 1, maximum: 7 } };
   const date = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" };
+  fastify.get("/norms", { config }, handler(PERMISSIONS.LESSON_NORMS_READ, (req) => getLessonNorms({ organizationId:req.authContext.organizationId })));
+  fastify.put("/norms/:id", { config, schema:{params,body:{type:"object",additionalProperties:false,required:["weeklyLimit"],properties:{weeklyLimit:{type:"integer",minimum:1,maximum:1000}}}} },
+    handler(PERMISSIONS.LESSON_NORMS_UPDATE, req=>saveLessonNorm({organizationId:req.authContext.organizationId,positionId:req.params.id,weeklyLimit:req.body.weeklyLimit})));
+  fastify.delete("/norms/:id", { config, schema:{params} }, handler(PERMISSIONS.LESSON_NORMS_UPDATE,
+    req=>deleteLessonNorm({organizationId:req.authContext.organizationId,positionId:req.params.id})));
+  fastify.post("/norms/preview", {config,schema:{body:{type:"object",additionalProperties:false,
+    required:["clientId","specialistId","weekDays","weekStart"],properties:{clientId:positiveId,specialistId:positiveId,
+      weekDays:days,weekStart:date,lessonId:positiveId,scope:{enum:["single","future"]}}}}},
+    handler(PERMISSIONS.INTERNAL_LESSONS_READ,req=>previewLessonNorm({organizationId:req.authContext.organizationId,input:req.body})));
   const calendarQuery = { type: "object", additionalProperties: false, properties: {
     clientId: positiveId, specialistId: positiveId, dateFrom: date, dateTo: date
   } };

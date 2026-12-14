@@ -64,6 +64,7 @@ function ProfilePage({ forcedView = "none" }) {
   const {
     canReadUsers,
     internalLessonsAccess,
+    lessonNormsAccess,
     internalJournalAccess,
     canCreateUsers,
     canUpdateUsers,
@@ -1185,6 +1186,7 @@ function ProfilePage({ forcedView = "none" }) {
         <Suspense fallback={<main className="home-main" aria-label="Main content" />}>
           <ProfileMainContent
             internalLessonsAccess={internalLessonsAccess}
+            lessonNormsAccess={lessonNormsAccess}
             internalJournalAccess={internalJournalAccess}
             mainView={mainView}
             allUsersLoading={allUsersLoading}
@@ -1428,6 +1430,7 @@ function ProfilePage({ forcedView = "none" }) {
 
       <ProfileSideMenu
         canOpenInternalLessons={internalLessonsAccess.read}
+        canOpenLessonNorms={lessonNormsAccess.read}
         canOpenInternalJournal={internalJournalAccess.read}
         ref={bindSideMenuRef}
         menuRef={menuRef}

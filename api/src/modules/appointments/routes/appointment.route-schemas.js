@@ -293,9 +293,11 @@ export const appointmentRouteSchemas = Object.freeze({
   scheduleBulkCancelBody: {
     type: "object",
     additionalProperties: true,
-    required: ["specialistId", "dateFrom", "dateTo"],
+    required: ["dateFrom", "dateTo"],
+    oneOf: [{ required: ["specialistId"], not: { required: ["clientId"] } }, { required: ["clientId"], not: { required: ["specialistId"] } }],
     properties: {
       specialistId: positiveIntegerLikeSchema,
+      clientId: positiveIntegerLikeSchema,
       dateFrom: dateYmdSchema,
       dateTo: dateYmdSchema,
       startTime: timeHmSchema,

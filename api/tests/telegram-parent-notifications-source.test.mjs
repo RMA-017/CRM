@@ -471,7 +471,7 @@ test("planner specialist range bulk cancellation groups Telegram parent messages
 
   assert.match(
     routeSchemaSource,
-    /scheduleBulkCancelBody:[\s\S]*required:\s*\["specialistId", "dateFrom", "dateTo"\][\s\S]*reason:\s*\{ type: "string", maxLength: 255 \}/s,
+    /scheduleBulkCancelBody:[\s\S]*required:\s*\["dateFrom", "dateTo"\][\s\S]*oneOf:[\s\S]*required: \["specialistId"\][\s\S]*required: \["clientId"\][\s\S]*reason:\s*\{ type: "string", maxLength: 255 \}/s,
     "Bulk cancellation should validate specialist, date range, and reason."
   );
   assert.match(

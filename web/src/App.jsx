@@ -111,6 +111,7 @@ const PROFILE_VIEW_ROUTES = Object.freeze([
   { path: "/finance/discounts", forcedView: "finance-discounts" },
   { path: "/appointments/planner", forcedView: "appointment" },
   { path: "/appointments/school-kindergarten", forcedView: "internal-lessons" },
+  { path: "/appointments/lesson-norms", forcedView: "lesson-norms" },
   { path: "/appointments/internal-journal", forcedView: "internal-journal" },
   { path: "/sms-xabarnoma", forcedView: "sms-notifications" },
   { path: "/settings/appointments", forcedView: "appointment-settings" },

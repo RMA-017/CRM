@@ -3,6 +3,7 @@ import { formatDateYMD } from "../../lib/formatters.js";
 
 const AllUsersPanel = lazy(() => import("./panels/AllUsersPanel.jsx"));
 const CaregiversPanel = lazy(() => import("./panels/CaregiversPanel.jsx"));
+const LessonNormsPanel = lazy(() => import("./panels/LessonNormsPanel.jsx"));
 const InternalLessonsPanel = lazy(() => import("./panels/InternalLessonsPanel.jsx"));
 const InternalLessonJournalPanel = lazy(() => import("./panels/InternalLessonJournalPanel.jsx"));
 const AppointmentPlannerPanel = lazy(() => import("./panels/AppointmentPlannerPanel.jsx"));
@@ -83,6 +84,7 @@ function storeClientsTableColumnIds(columnIds) {
 
 function ProfileMainContent({
   internalLessonsAccess,
+  lessonNormsAccess,
   internalJournalAccess,
   mainView,
   allUsersLoading,
@@ -517,6 +519,9 @@ function ProfileMainContent({
           <Suspense fallback={PANEL_LOADING_FALLBACK}>
             <InternalLessonJournalPanel access={internalJournalAccess} onClose={closeAppointmentPanel} />
           </Suspense>
+        ) : null}
+        {mainView === "lesson-norms" ? (
+          <Suspense fallback={PANEL_LOADING_FALLBACK}><LessonNormsPanel access={lessonNormsAccess} onClose={closeAppointmentPanel} /></Suspense>
         ) : null}
         {mainView === "internal-lessons" ? (
           <Suspense fallback={PANEL_LOADING_FALLBACK}>

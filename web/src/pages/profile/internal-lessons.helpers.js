@@ -34,3 +34,14 @@ export function formatInternalLessonDate(date, compact = false) {
   const [year, month, day] = date.split("-");
   return compact ? `${day}.${month}` : `${day}.${month}.${year}`;
 }
+
+export function toggleInternalLessonSeriesSelection(items, item, selected) {
+  if (item.completed) return selected;
+  const related = items.filter((other) => !other.completed && (other.id === item.id || (
+    item.seriesId && other.seriesId === item.seriesId && other.clientId === item.clientId && other.specialistId === item.specialistId
+  ))).map((other) => other.id);
+  if (!related.length) return selected;
+  return related.every((id) => selected.includes(id))
+    ? selected.filter((id) => !related.includes(id))
+    : [...new Set([...selected, ...related])];
+}

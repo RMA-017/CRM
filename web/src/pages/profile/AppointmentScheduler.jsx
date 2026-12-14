@@ -3007,6 +3007,8 @@ const AppointmentScheduler = forwardRef(function AppointmentScheduler({
     open: false,
     specialistId: "",
     specialistName: "",
+    clientId: "",
+    clientName: "",
     dateFrom: "",
     dateTo: "",
     startTime: "",
@@ -5401,6 +5403,8 @@ const AppointmentScheduler = forwardRef(function AppointmentScheduler({
       open: false,
       specialistId: "",
       specialistName: "",
+      clientId: "",
+      clientName: "",
       dateFrom: "",
       dateTo: "",
       startTime: "",
@@ -5420,13 +5424,14 @@ const AppointmentScheduler = forwardRef(function AppointmentScheduler({
       setMessage("You do not have permission to update appointments.");
       return;
     }
-    const specialistId = String(selectedSpecialistId || "").trim();
-    if (!specialistId) {
+    const clientId = normalizedSelectedPlannerClientFilterId;
+    const specialistId = clientId ? "" : String(selectedSpecialistId || "").trim();
+    if (!specialistId && !clientId) {
       setSpecialistSelectError(true);
-      setMessage("Select specialist first.");
+      setMessage("Select a child or specialist first.");
       return;
     }
-    if (!canMutateSpecialistId(specialistId)) {
+    if (specialistId && !canMutateSpecialistId(specialistId)) {
       setMessage("You can only edit appointments in your own planner.");
       return;
     }
@@ -5441,6 +5446,8 @@ const AppointmentScheduler = forwardRef(function AppointmentScheduler({
       open: true,
       specialistId,
       specialistName,
+      clientId,
+      clientName: clientId ? getClientDisplayName(selectedPlannerFilterClient) : "",
       dateFrom: firstVisibleDate,
       dateTo: lastVisibleDate || firstVisibleDate,
       startTime: "",
@@ -7322,6 +7329,7 @@ const AppointmentScheduler = forwardRef(function AppointmentScheduler({
   async function handleSpecialistBulkCancelSubmit(event) {
     event.preventDefault();
     const specialistId = String(specialistBulkCancelModal.specialistId || "").trim();
+    const clientId = String(specialistBulkCancelModal.clientId || "").trim();
     const dateFrom = String(specialistBulkCancelModal.dateFrom || "").trim();
     const dateTo = String(specialistBulkCancelModal.dateTo || "").trim();
     const startTime = String(specialistBulkCancelModal.startTime || "").trim();
@@ -7335,11 +7343,11 @@ const AppointmentScheduler = forwardRef(function AppointmentScheduler({
       setBulkCancelError("You do not have permission to update appointments.");
       return;
     }
-    if (!specialistId) {
-      setBulkCancelError("Specialist is required.");
+    if (!specialistId && !clientId) {
+      setBulkCancelError("Select a child or specialist first.");
       return;
     }
-    if (!canMutateSpecialistId(specialistId)) {
+    if (specialistId && !canMutateSpecialistId(specialistId)) {
       setBulkCancelError("You can only edit appointments in your own planner.");
       return;
     }
@@ -7367,7 +7375,7 @@ const AppointmentScheduler = forwardRef(function AppointmentScheduler({
     try {
       setSpecialistBulkCancelModal((prev) => ({ ...prev, submitting: true, error: "" }));
       const payload = {
-        specialistId,
+        ...(clientId ? { clientId } : { specialistId }),
         dateFrom,
         dateTo,
         reason
@@ -8307,8 +8315,10 @@ const AppointmentScheduler = forwardRef(function AppointmentScheduler({
             <form className="auth-form appointment-create-form" noValidate onSubmit={handleSpecialistBulkCancelSubmit}>
               <div className="appointment-modal-section appointment-specialist-bulk-section">
                 <div className="appointment-specialist-bulk-summary">
-                  <span>{specialistLabel}</span>
-                  <strong>{specialistBulkCancelModal.specialistName || `Specialist #${specialistBulkCancelModal.specialistId}`}</strong>
+                  <span>{specialistBulkCancelModal.clientId ? translate("Child") : specialistLabel}</span>
+                  <strong>{specialistBulkCancelModal.clientId
+                    ? specialistBulkCancelModal.clientName || `#${specialistBulkCancelModal.clientId}`
+                    : specialistBulkCancelModal.specialistName || `Specialist #${specialistBulkCancelModal.specialistId}`}</strong>
                 </div>
                 <div className="appointment-create-date-time-row appointment-create-date-time-row-two">
                   <div className="field">
