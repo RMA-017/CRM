@@ -55,6 +55,7 @@ async function fixture(t, beforeMigration = null, beforeJournalServiceMigration 
   const phoneMigration=await readFile(new URL('../database/migrations/20261024_000001_telegram_specialist_notifications.sql',import.meta.url),'utf8');
   await db.exec(phoneMigration.slice(phoneMigration.indexOf('CREATE FUNCTION telegram_notification_phone'),phoneMigration.indexOf('CREATE INDEX idx_users_telegram_notification_phone')));
   await db.exec(await readFile(new URL('../database/migrations/20261214_000007_caregiver_lesson_notifications.sql',import.meta.url),'utf8'));
+  await db.exec(await readFile(new URL("../database/migrations/20261214_000008_internal_calendar_generation_performance.sql", import.meta.url), "utf8"));
   return db;
 }
 
@@ -608,4 +609,20 @@ test("caregiver deletion notice excludes completed weekdays and contains only re
   assert.equal(deliveries.length,1);assert.equal(deliveries[0].event_type,'deleted');
   assert.deepEqual(deliveries[0].payload.weekDays,[3,5]);assert.equal(deliveries[0].payload.serviceName,'ABA');
   assert.equal((await list(db))[0].completed,true);
+});
+
+
+test("calendar generation leaves ended rules untouched and export skips unused norm warning work",async(t)=>{
+  const db=await fixture(t);
+  const rule=(await db.query('SELECT id,generated_until::text AS horizon FROM internal_lessons LIMIT 1')).rows[0];
+  await db.query('UPDATE internal_lessons SET ends_on=$2::date WHERE id=$1',[rule.id,shiftBotDate(week,6)]);
+  const before=(await db.query('SELECT generated_until::text AS horizon FROM internal_lessons WHERE id=$1',[rule.id])).rows[0].horizon;
+  await db.query(`INSERT INTO internal_lessons(organization_id,client_id,specialist_id,service_id,week_days,starts_on)
+    VALUES(1,1,1,1,ARRAY[1]::smallint[],$1::date)`,[nextWeek]);
+  assert.equal((await list(db,nextWeek)).length,1);
+  const after=(await db.query('SELECT generated_until::text AS horizon FROM internal_lessons WHERE id=$1',[rule.id])).rows[0].horizon;
+  assert.equal(after,before);
+  const queries=[],proxy={query:async(sql,params)=>{queries.push(sql);return db.query(sql,params);}};
+  const exported=await listInternalLessonCalendar({organizationId:1,dateFrom:week,dateTo:shiftBotDate(week,6),exportAll:true,db:proxy});
+  assert.equal(exported.items.length,3);assert.ok(!queries.some(sql=>sql.includes('WITH ranked AS')));
 });

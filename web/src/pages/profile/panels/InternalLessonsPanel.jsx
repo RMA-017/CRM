@@ -259,7 +259,7 @@ export default function InternalLessonsPanel({ access, onClose, currentUserId = 
     }).catch((err) => { if (!controller.signal.aborted) setListError(errorText(err.message)); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [filter.clientId, filter.specialistId, revision, errorText, weekStart, weekEnd, optionsLoading, optionsError]);
+  }, [filter.clientId, filter.specialistId, errorText, weekStart, weekEnd, optionsLoading, optionsError]);
 
   const specialistMode = filter.mode === "specialist" && Boolean(filter.specialistId);
   const hasSelection = Boolean(filter.clientId || filter.specialistId);

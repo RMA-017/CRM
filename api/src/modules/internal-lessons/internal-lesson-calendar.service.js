@@ -39,7 +39,7 @@ export async function listInternalLessonCalendar({ organizationId, clientId = nu
     WHERE o.organization_id = $1 AND NOT o.removed AND o.schedule_date BETWEEN $2::date AND $3::date
       AND ($4::integer IS NULL OR o.client_id = $4) AND ($5::integer IS NULL OR o.specialist_id = $5)
     ORDER BY o.schedule_date, o.id`, [organizationId, dateFrom, dateTo, clientId, specialistId]);
-  const items = await attachLessonNormWarnings({ organizationId, items: rows, dateFrom, dateTo, db });
+  const items = exportAll ? rows : await attachLessonNormWarnings({ organizationId, items: rows, dateFrom, dateTo, db });
   return { items: items.map((row) => ({ ...row, completionByDay: { [row.weekDays[0]]: row.completed } })), dateFrom, dateTo };
 }
 

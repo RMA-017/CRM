@@ -103,3 +103,20 @@ concurrently, retries transient/rate-limit errors, and marks revoked recipients 
 It does not edit inline menus. Outbox operation/group/account uniqueness prevents ordinary
 queue duplication. As with Telegram's other sends, an ambiguous network result after delivery
 can still be retried; exactly-once external delivery is not guaranteed.
+
+## Calendar performance audit
+
+Apply `20261214_000008_internal_calendar_generation_performance.sql` with the standard
+migration command. Calendar generation uses a partial index for unfinished rules and does
+not advance old finished rules' generation horizons on every subsequent week. An active
+journal effective-date index supports its default today view and filtered period exports.
+
+Calendar Excel reads skip norm-warning ranking because those warnings are not exported.
+The frontend refresh waits for options to finish before requesting the calendar, avoiding
+a redundant request that previously started and was then aborted during each refresh.
+
+Local isolated PGlite check: 401 active rules, 2,000 ended rules, 15,603 dated occurrences,
+30 warmed selected-child reads per phase. Median before/after: 4.46/3.94 ms; p95:
+9.15/6.93 ms. These are local SQL/service measurements, not production HTTP timings or a
+50-user production load test. Browser request verification showed one options request and
+one calendar request per refresh after the change. No live Telegram messages were sent.
