@@ -13,8 +13,9 @@ node --env-file=.env scripts/migrate.mjs
 - Creation repeats selected weekdays starting today, or from the selected future week. Calendar requests can look up to two years ahead; export ranges are limited to one year per request.
 - Editing/deleting one occurrence affects only that date, including a pending past date. Dragging moves only one occurrence within its week. A move onto another date of the same rule is rejected; an independent extra lesson can be created with +.
 - The editor offers single occurrence or this-and-following scope. Future scope splits the recurring rule at the selected date, never before today, while retaining the old rule's existing end boundary. Earlier dated lessons keep their original identities and snapshots.
+- Single-click selects the recurring group including confirmed cards; double-click opens the editor. Confirmed weekdays are dimmed and disabled. Opening a confirmed card shows no automatic warning; Save/Delete attempts show the localized journal-first alert. Pending recurring cards open in future scope by default; single-occurrence scope remains available.
 - Multi-selection remains available. Bulk actions apply this-and-following scope from the earliest selected date for each recurring rule. Selecting several cards of the same rule does not duplicate the rule. Untouched weekdays remain unchanged. Clearing the last day is rejected; use delete explicitly. Group operations commit together or roll back together.
-- A completed occurrence has a green edge and cannot be edited, moved, or removed. Both the service and a database trigger enforce this. Remove its journal mark first; it becomes pending and can then be changed. If an affected group contains a completed occurrence, the entire operation is rejected.
+- A completed occurrence has a green edge and cannot be edited, moved, or removed. Both the service and a database trigger enforce this. Remove its journal mark first; it becomes pending and can then be changed. Mixed group operations preserve completed occurrences and update/delete only the pending occurrences. A selection containing only completed occurrences is rejected. Preserved marks keep their original source identity and cannot be duplicated by the replacement rule.
 - Deletions leave internal removed markers to prevent automatic regeneration. They disappear from the schedule and planned export; journal events are retained. Removing a caregiver roster entry stops its recurring rules and removes future pending occurrences while preserving earlier plans and completed occurrences.
 - Excel export asks for a period and exports all planned dated occurrences in it, with date, child ID, child, specialist, position, service and status. The internal journal export remains the factual attendance report.
 - School bot menus read dated occurrences. New callback identifiers distinguish occurrences from old recurring-rule IDs; old buttons refresh their screen instead of marking a different occurrence. Historical journal-only entries remain available.
@@ -59,3 +60,16 @@ new position in the new service group.
 The editor debounces an advisory preview; it excludes replaced cards/series and never
 blocks saving for exceeded norms. Excel export includes the service alongside the preserved
 position field. Therapy planner logic is unchanged.
+
+## Journal service column and filter
+
+Apply `20261214_000005_internal_journal_services.sql` before starting the API.
+Completion records snapshot the assigned service ID and name. The migration copies services
+only from an exact matching dated occurrence; historical records without a known service
+remain blank. Duplicate completion callbacks preserve the snapshot; a new mark after removing
+the mark and changing the lesson captures the newly assigned service.
+
+The journal table and Excel export include Service Name. The filter submits `serviceId`;
+list and export share the same service/date/person conditions. Catalog renames and service
+deactivation do not rewrite historical names or prevent filtering those records. The selected
+service's current catalog name is used for its filter option.

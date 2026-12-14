@@ -30,11 +30,13 @@ export default function InternalLessonBulkEditor({ bulk, options, ui, busy, erro
         <fieldset className="internal-lesson-days" disabled={busy}><legend>{ui.days}</legend>
           {days.map((day) => {
             const count = lessons.filter((lesson) => lesson.weekDays.includes(day)).length;
+            const locked = lessons.some(lesson => lesson.completed && lesson.occurrenceDays?.includes(day))
+              && !lessons.some(lesson => !lesson.completed && lesson.occurrenceDays?.includes(day));
             const changed = Object.hasOwn(dayChanges, day);
             const mixed = !changed && count > 0 && count < lessons.length;
             const checked = changed ? dayChanges[day] : count > 0 && count === lessons.length;
-            return <label key={day} className={checked || mixed ? "is-selected" : ""}>
-              <input type="checkbox" checked={checked} ref={(input) => { if (input) input.indeterminate = mixed; }}
+            return <label key={day} className={`${checked || mixed ? "is-selected" : ""} ${locked ? "is-locked" : ""}`}>
+              <input type="checkbox" disabled={locked} checked={checked} ref={(input) => { if (input) input.indeterminate = mixed; }}
                 onChange={(event) => setDayChanges({ ...dayChanges, [day]: event.target.checked })} />
               {ui.dayNames[day]}{mixed && <small className="internal-lesson-mixed-days">{count}/{lessons.length}</small>}
             </label>;

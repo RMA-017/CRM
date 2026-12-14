@@ -12,17 +12,17 @@ test("dated school weeks and labels cross month and year boundaries correctly", 
   assert.equal(formatInternalLessonDate("2027-01-03", true), "03.01");
 });
 
-test("one click selects a matching recurring lesson across weekdays without selecting independent or completed cards",()=>{
+test("one click selects a matching recurring lesson across weekdays including completed cards but not independent lessons",()=>{
   const first={id:1,seriesId:10,clientId:4,specialistId:8,completed:false};
   const items=[first,{...first,id:2},{...first,id:3,completed:true},{...first,id:4,seriesId:11},
     {...first,id:5,clientId:9},{...first,id:6,specialistId:9}];
-  assert.deepEqual(toggleInternalLessonSeriesSelection(items,first,[]),[1,2]);
-  assert.deepEqual(toggleInternalLessonSeriesSelection(items,first,[1,2,4]),[4]);
+  assert.deepEqual(toggleInternalLessonSeriesSelection(items,first,[]),[1,2,3]);
+  assert.deepEqual(toggleInternalLessonSeriesSelection(items,first,[1,2,3,4]),[4]);
   assert.deepEqual(toggleInternalLessonSeriesSelection(items,items[3],[1,2]),[1,2,4]);
   assert.deepEqual(toggleInternalLessonSeriesSelection(items,items[3],[1,2],false),[4]);
-  assert.deepEqual(toggleInternalLessonSeriesSelection(items,first,[4],false),[1,2]);
-  assert.deepEqual(toggleInternalLessonSeriesSelection(items,first,[1,2],false),[1,2]);
-  assert.deepEqual(toggleInternalLessonSeriesSelection(items,items[2],[]),[]);
+  assert.deepEqual(toggleInternalLessonSeriesSelection(items,first,[4],false),[1,2,3]);
+  assert.deepEqual(toggleInternalLessonSeriesSelection(items,first,[1,2],false),[1,2,3]);
+  assert.deepEqual(toggleInternalLessonSeriesSelection(items,items[2],[],false),[1,2,3]);
   const detached=[{...first,seriesId:null},{...first,id:2,seriesId:null}];
   assert.deepEqual(toggleInternalLessonSeriesSelection(detached,detached[0],[]),[1]);
 });

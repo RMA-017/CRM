@@ -53,12 +53,12 @@ async function validateService(db, organizationId, serviceId, previousServiceId 
   const { rows } = await db.query(`SELECT id,is_active FROM service_catalog WHERE organization_id=$1 AND id=$2 FOR SHARE`, [organizationId, serviceId]);
   if (!rows.length || (!rows[0].is_active && serviceId !== previousServiceId)) fail("INVALID_SERVICE",400);
 }
-async function assertPending(db, organizationId, ids) {
+async function completedIds(db, organizationId, ids) {
   const { rows } = await db.query(`SELECT o.id FROM internal_lesson_occurrences o
     JOIN internal_lesson_completions j ON j.organization_id = o.organization_id AND j.source_lesson_id = o.source_lesson_id
       AND j.source_client_id = o.client_id AND j.source_specialist_id = o.specialist_id AND j.schedule_date = o.schedule_date
-    WHERE o.organization_id = $1 AND o.id = ANY($2::integer[]) AND j.completed LIMIT 1`, [organizationId, ids]);
-  if (rows.length) fail("LESSON_COMPLETED");
+    WHERE o.organization_id = $1 AND o.id = ANY($2::integer[]) AND j.completed`, [organizationId, ids]);
+  return new Set(rows.map(row => row.id));
 }
 export async function performCalendarAction({ organizationId, action, db = null }) {
   if (!db) return executeTransaction((connection) => performCalendarAction({ organizationId, action, db: connection }));
@@ -78,7 +78,7 @@ export async function performCalendarAction({ organizationId, action, db = null 
     return { changed: 1 };
   }
   if (!Array.isArray(action.items) || !action.items.length || new Set(action.items.map((item) => item.id)).size !== action.items.length) fail("INVALID_ACTION", 400);
-  const selected = [];
+  let selected = [];
   for (const selection of [...action.items].sort((a, b) => a.id - b.id)) {
     const { rows } = await db.query(`SELECT o.*, o.schedule_date::text AS date,
       l.week_days AS series_days, l.generated_until::text AS horizon, l.ends_on::text AS series_end
@@ -87,7 +87,10 @@ export async function performCalendarAction({ organizationId, action, db = null 
     if (!rows[0] || rows[0].revision !== selection.revision) fail("DATA_CHANGED");
     selected.push(rows[0]);
   }
-  await assertPending(db, organizationId, selected.map((row) => row.id));
+  const completedSelection = await completedIds(db, organizationId, selected.map(row => row.id));
+  if (action.kind.startsWith("bulk")) selected = selected.filter(row => !completedSelection.has(row.id));
+  else if (completedSelection.size) fail("LESSON_COMPLETED");
+  if (!selected.length) fail("LESSON_COMPLETED");
   selected.sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
   const scope = action.kind === "move" ? "single" : action.scope || (action.kind.startsWith("bulk") ? "future" : "single");
   const deleting = ["delete", "bulkDelete"].includes(action.kind);
@@ -117,19 +120,31 @@ export async function performCalendarAction({ organizationId, action, db = null 
       const anchors = selected.filter((item) => item.series_id === row.series_id).map((item) => item.date).sort();
       const cutoff = anchors[0] < today ? today : anchors[0];
       if (row.series_end && row.series_end < cutoff) fail("SERIES_ENDED");
-      const { rows: affected } = await db.query(`SELECT id FROM internal_lesson_occurrences
+      const { rows: affected } = await db.query(`SELECT id,schedule_date::text AS date FROM internal_lesson_occurrences
         WHERE organization_id = $1 AND series_id = $2 AND schedule_date >= $3::date AND NOT removed FOR UPDATE`,
         [organizationId, row.series_id, cutoff]);
-      await assertPending(db, organizationId, affected.map((item) => item.id));
+      const protectedIds = await completedIds(db, organizationId, affected.map(item => item.id));
+      const pendingIds = affected.filter(item => !protectedIds.has(item.id)).map(item => item.id);
+      const protectedDates = affected.filter(item => protectedIds.has(item.id)).map(item => item.date);
       await db.query(`UPDATE internal_lessons SET ends_on = LEAST(COALESCE(ends_on,$3::date - 1),$3::date - 1)
         WHERE organization_id = $1 AND id = $2`, [organizationId, row.series_id, cutoff]);
       await db.query(`UPDATE internal_lesson_occurrences SET removed = TRUE
-        WHERE organization_id = $1 AND series_id = $2 AND schedule_date >= $3::date AND NOT removed`, [organizationId, row.series_id, cutoff]);
-      if (!deleting) await insertSeries(db, organizationId, input, cutoff, row.series_end);
+        WHERE organization_id = $1 AND id = ANY($2::integer[])`, [organizationId, pendingIds]);
+      const replacementId = !deleting ? await insertSeries(db, organizationId, input, cutoff, row.series_end) : null;
       const horizon = row.horizon && row.horizon > through ? row.horizon : through;
       await ensureInternalLessonCalendar({ organizationId, throughDate: horizon, db });
+      // A retained confirmed occurrence already occupies that series date; do not create a pending duplicate.
+      if (replacementId && protectedDates.length) await db.query(`UPDATE internal_lesson_occurrences SET removed=TRUE
+        WHERE organization_id=$1 AND series_id=$2 AND schedule_date=ANY($3::date[]) AND NOT removed`, [organizationId,replacementId,protectedDates]);
+      // Re-associate preserved completed cards without touching their source IDs, dates or snapshots.
+      if (replacementId) await db.query(`UPDATE internal_lesson_occurrences o SET series_id=$3
+        WHERE o.organization_id=$1 AND o.series_id=$2 AND NOT o.removed AND o.schedule_date >= $4::date
+          AND EXISTS (SELECT 1 FROM internal_lesson_completions j WHERE j.organization_id=o.organization_id
+            AND j.source_lesson_id=o.source_lesson_id AND j.source_client_id=o.client_id
+            AND j.source_specialist_id=o.specialist_id AND j.schedule_date=o.schedule_date AND j.completed)`,
+        [organizationId,row.series_id,replacementId,calendarWeek(cutoff)]);
       handled.add(row.series_id);
-      changed += affected.length;
+      changed += pendingIds.length;
     } else if (deleting) {
       await db.query("UPDATE internal_lesson_occurrences SET removed = TRUE WHERE organization_id = $1 AND id = $2", [organizationId, row.id]);
       changed++;

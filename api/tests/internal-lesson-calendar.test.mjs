@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import { listInternalLessonCalendar, performCalendarAction, calendarWeek } from "../src/modules/internal-lessons/internal-lesson-calendar.service.js";
-import { setInternalLessonCompletion, undoHistoricalInternalLesson } from "../src/modules/internal-lessons/internal-lesson-journal.service.js";
+import { setInternalLessonCompletion, undoHistoricalInternalLesson, listInternalLessonJournal, getInternalJournalOptions } from "../src/modules/internal-lessons/internal-lesson-journal.service.js";
 import { deleteCaregiver } from "../src/modules/caregivers/caregivers.service.js";
 import pool from "../src/config/db.js";
 import { saveLessonNorm, deleteLessonNorm, getLessonNorms, previewLessonNorm } from "../src/modules/internal-lessons/internal-lesson-norms.service.js";
@@ -11,7 +11,7 @@ import { botToday, shiftBotDate } from "../src/modules/telegram-bot/telegram-cal
 
 const week = calendarWeek(botToday());
 const nextWeek = shiftBotDate(week, 7);
-async function fixture(t, beforeMigration = null) {
+async function fixture(t, beforeMigration = null, beforeJournalServiceMigration = null) {
   const db = new PGlite();
   t.after(() => db.close());
   await db.exec(`
@@ -45,6 +45,8 @@ async function fixture(t, beforeMigration = null) {
   await db.exec(await readFile(new URL("../database/migrations/20261214_000002_internal_lesson_norms.sql", import.meta.url), "utf8"));
   await db.exec(await readFile(new URL("../database/migrations/20261214_000003_sync_internal_lesson_positions.sql", import.meta.url), "utf8"));
   await db.exec(await readFile(new URL("../database/migrations/20261214_000004_internal_lesson_services.sql", import.meta.url), "utf8"));
+  if (beforeJournalServiceMigration) await beforeJournalServiceMigration(db);
+  await db.exec(await readFile(new URL("../database/migrations/20261214_000005_internal_journal_services.sql", import.meta.url), "utf8"));
   return db;
 }
 
@@ -360,4 +362,102 @@ test("single service edits reorder excess cards while completed service snapshot
   await assert.rejects(db.query('UPDATE internal_lesson_occurrences SET service_id=1 WHERE id=$1',[updated.id]),/LESSON_COMPLETED/);
   assert.equal((await list(db)).find(item=>item.id===row.id).serviceName,'Logopedia');
   await assert.rejects(db.exec('DELETE FROM service_catalog WHERE id=2'),/foreign key/);
+});
+
+
+for (const kind of ["update","bulkUpdate"]) test(`${kind}: mixed groups change pending plans without duplicating a retained mark`,async(t)=>{
+  const db=await fixture(t);
+  await assignService(db,1);
+  // Extend the existing group to daily so today always belongs to it.
+  const pending=(await list(db))[0];
+  await action(db,pending,'update',{scope:'future',input:{clientId:1,specialistId:1,serviceId:1,weekDays:[1,2,3,4,5,6,7]}});
+  const group=(await list(db)).filter(row=>row.scheduleDate>=botToday());
+  const marked=group.find(row=>row.scheduleDate===botToday());
+  await setInternalLessonCompletion({organizationId:1,specialistId:1,lessonId:marked.id,expectedClientId:1,date:marked.scheduleDate,completed:true,telegramUserId:10,db});
+  const future=(await list(db,nextWeek)).find(row=>row.seriesId===marked.seriesId);
+  // Choose an earlier pending occurrence as the edit anchor, making the confirmed date part of the affected range.
+  const {rows}=await db.query(`INSERT INTO internal_lesson_occurrences(organization_id,series_id,source_lesson_id,client_id,specialist_id,schedule_date,client_name,specialist_name)
+    VALUES(1,$1,$1,1,1,$2::date,'Child','Specialist') ON CONFLICT(organization_id,source_lesson_id,schedule_date)
+    DO UPDATE SET removed=FALSE RETURNING id,revision`,[marked.seriesId,shiftBotDate(botToday(),-1)]);
+  const selections=[{id:marked.id,revision:marked.revision},...rows.map(row=>({id:row.id,revision:row.revision}))];
+  await saveLessonNorm({organizationId:1,serviceId:2,weeklyLimit:1,db});
+  const preview=await previewLessonNorm({organizationId:1,input:{clientId:1,specialistId:1,serviceId:2,lessonId:rows[0].id,scope:'future',weekStart:week,weekDays:[1,2,3,4,5,6,7]},db});
+  const remainingDays=7-(new Date(`${botToday()}T12:00:00Z`).getUTCDay() || 7);
+  assert.equal(preview.warning?.total || 0,remainingDays>1 ? remainingDays : 0);
+  if(kind==='update') await action(db,{...rows[0],scheduleDate:shiftBotDate(botToday(),-1)},'update',{
+    scope:'future',input:{clientId:1,specialistId:1,serviceId:2,weekDays:[1,2,3,4,5,6,7]}
+  });
+  else await action(db,null,'bulkUpdate',{items:selections,scope:'future',serviceId:2});
+  const current=await list(db);
+  const retained=current.find(row=>row.id===marked.id);
+  assert.equal(retained.completed,true);assert.equal(retained.serviceId,1);
+  assert.equal(current.filter(row=>row.scheduleDate===botToday()).length,1);
+  assert.ok((await list(db,nextWeek)).every(row=>row.serviceId===2));
+  const completion=(await db.query('SELECT completed,source_lesson_id,occurrence_id FROM internal_lesson_completions WHERE occurrence_id=$1',[marked.id])).rows[0];
+  assert.equal(completion.completed,true);assert.equal(completion.source_lesson_id,marked.seriesId);
+  assert.notEqual(retained.seriesId,marked.seriesId);
+  assert.notEqual(future.id,retained.id);
+  await assert.rejects(action(db,retained,'delete',{scope:'single'}),/LESSON_COMPLETED/);
+});
+
+test("bulk deletion of mixed groups preserves confirmed occurrences and all-confirmed selection stays protected",async(t)=>{
+  const db=await fixture(t);await assignService(db,1);
+  const marked=(await list(db))[0];
+  await setInternalLessonCompletion({organizationId:1,specialistId:1,lessonId:marked.id,expectedClientId:1,date:marked.scheduleDate,completed:true,telegramUserId:10,db});
+  const current=await list(db);
+  await action(db,null,'bulkDelete',{scope:'future',items:current.map(row=>({id:row.id,revision:row.revision}))});
+  assert.equal((await list(db)).find(row=>row.id===marked.id).completed,true);
+  assert.equal((await list(db,nextWeek)).length,0);
+  await assert.rejects(action(db,marked,'bulkDelete',{scope:'future'}),/LESSON_COMPLETED/);
+});
+
+
+test("journal service snapshots filter and export identically and survive catalog renaming",async(t)=>{
+  const db=await fixture(t);
+  const date=botToday(),dow=new Date(`${date}T12:00:00Z`).getUTCDay() || 7;
+  const legacy=(await list(db))[0];
+  await setInternalLessonCompletion({organizationId:1,specialistId:1,lessonId:legacy.id,expectedClientId:1,date:legacy.scheduleDate,completed:true,telegramUserId:10,db});
+  await action(db,null,'create',{input:{clientId:1,specialistId:1,serviceId:1,weekDays:[dow]}});
+  const classified=(await list(db)).find(row=>row.serviceId===1 && row.scheduleDate===date);
+  const marked=await setInternalLessonCompletion({organizationId:1,specialistId:1,lessonId:classified.id,expectedClientId:1,date,completed:true,telegramUserId:10,db});
+  const all=await listInternalLessonJournal({organizationId:1,exportAll:true,db});
+  assert.equal(all.items.length,2);assert.ok(all.items.some(row=>row.serviceId===null && row.serviceName===''));
+  const filters={organizationId:1,serviceId:1,dateFrom:week,dateTo:shiftBotDate(week,6),db};
+  const listResult=await listInternalLessonJournal(filters);
+  const exported=await listInternalLessonJournal({...filters,exportAll:true});
+  assert.deepEqual(listResult.items,exported.items);assert.equal(exported.items.length,1);
+  assert.equal(exported.items[0].serviceName,'ABA');assert.equal(exported.items[0].serviceId,1);
+  assert.equal((await listInternalLessonJournal({...filters,serviceId:2})).items.length,0);
+  assert.equal((await listInternalLessonJournal({...filters,organizationId:2})).items.length,0);
+  await db.exec("UPDATE service_catalog SET name='Renamed ABA',is_active=FALSE WHERE id=1");
+  assert.equal((await listInternalLessonJournal(filters)).items[0].serviceName,'ABA');
+  const options=await getInternalJournalOptions({organizationId:1,db});
+  assert.deepEqual(options.filters.services,[{value:'1',label:'Renamed ABA'}]);
+  // Repeated callbacks preserve the original snapshot even after a rename.
+  await setInternalLessonCompletion({organizationId:1,specialistId:1,lessonId:classified.id,expectedClientId:1,date,completed:true,telegramUserId:10,db});
+  assert.equal((await listInternalLessonJournal(filters)).items[0].serviceName,'ABA');
+  await undoHistoricalInternalLesson({organizationId:1,specialistId:1,completionId:marked.id,date,telegramUserId:10,db});
+  await action(db,classified,'update',{scope:'single',input:{clientId:1,specialistId:1,serviceId:2,weekDays:[dow]}});
+  await setInternalLessonCompletion({organizationId:1,specialistId:1,lessonId:classified.id,expectedClientId:1,date,completed:true,telegramUserId:10,db});
+  const remark=await listInternalLessonJournal({...filters,serviceId:2});
+  assert.equal(remark.items.length,1);assert.equal(remark.items[0].serviceName,'Logopedia');
+  assert.equal((await listInternalLessonJournal(filters)).items.length,0);
+});
+
+
+test("journal migration backfills only services linked to the exact occurrence and preserves unknown historical records",async(t)=>{
+  const db=await fixture(t,null,async connection=>{
+    const row=(await connection.query('SELECT * FROM internal_lesson_occurrences ORDER BY id LIMIT 1')).rows[0];
+    await connection.query('UPDATE internal_lesson_occurrences SET service_id=2 WHERE id=$1',[row.id]);
+    await connection.query(`INSERT INTO internal_lesson_completions(organization_id,lesson_id,client_id,specialist_id,
+      source_lesson_id,source_client_id,source_specialist_id,schedule_date,client_name,specialist_name,completed,version,occurrence_id)
+      VALUES(1,$1,1,1,$1,1,1,$2::date,'Historical child','Historical specialist',TRUE,1,$3)`,[row.source_lesson_id,row.schedule_date,row.id]);
+    await connection.query(`INSERT INTO internal_lesson_completions(organization_id,source_lesson_id,source_client_id,source_specialist_id,
+      schedule_date,client_name,specialist_name,completed,version)
+      VALUES(1,999,1,1,$1::date,'Imported child','Imported specialist',TRUE,1)`,[shiftBotDate(week,-7)]);
+  });
+  const rows=(await db.query('SELECT client_name,service_id,service_name,completed,version FROM internal_lesson_completions ORDER BY id')).rows;
+  assert.equal(rows.length,2);assert.equal(rows[0].service_id,2);assert.equal(rows[0].service_name,'Logopedia');
+  assert.equal(rows[0].client_name,'Historical child');assert.equal(rows[1].service_id,null);assert.equal(rows[1].service_name,'');
+  assert.ok(rows.every(row=>row.completed && row.version===1));
 });

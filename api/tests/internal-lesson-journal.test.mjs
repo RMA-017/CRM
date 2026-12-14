@@ -129,7 +129,7 @@ test("journal display, period filters and sorting use the lesson date with any a
   assert.ok(calls.every(({ sql }) => !sql.includes("e.recorded_at AT TIME ZONE")));
   assert.ok(calls[1].sql.includes('COALESCE(j.journal_date, j.schedule_date)::text AS "journalDate"'));
   assert.ok(calls[1].sql.includes("ORDER BY COALESCE(j.journal_date, j.schedule_date) DESC"));
-  assert.deepEqual(calls[0].params, [7, "%Child%", "2026-10-01", "2026-10-23", null, "%%", "%%", "%%"]);
+  assert.deepEqual(calls[0].params, [7, "%Child%", "2026-10-01", "2026-10-23", null, "%%", "%%", "%%", null]);
 });
 
 test("journal export includes all active records beyond the first page and remains organization scoped", async (t) => {
@@ -146,7 +146,7 @@ test("journal export includes all active records beyond the first page and remai
   assert.ok(!calls[1].sql.includes("LIMIT 20"));
   assert.ok(calls[1].sql.includes("j.organization_id = $1"));
   assert.ok(calls[1].sql.includes("j.completed AND e.completed") && calls[1].sql.includes("ORDER BY history.version DESC LIMIT 1"));
-  assert.deepEqual(calls[1].params, [7, "%%", null, null, null, "%%", "%%", "%%"]);
+  assert.deepEqual(calls[1].params, [7, "%%", null, null, null, "%%", "%%", "%%", null]);
 });
 
 test("journal list and Excel export apply identical period, person and status filters", async (t) => {
@@ -157,12 +157,12 @@ test("journal list and Excel export apply identical period, person and status fi
     return { rows: sql.includes("COUNT(*)") ? [{ total: 45 }] : [] };
   };
   t.after(() => { pool.query = original; });
-  const filters = { organizationId: 7, child: "Ali", specialist: "Aziza", position: "Logoped", completed: false, dateFrom: "2026-10-01", dateTo: "2026-10-23" };
+  const filters = { organizationId: 7, child: "Ali", specialist: "Aziza", position: "Logoped", serviceId: 3, completed: false, dateFrom: "2026-10-01", dateTo: "2026-10-23" };
   await listInternalLessonJournal(filters);
   await listInternalLessonJournal({ ...filters, exportAll: true });
-  assert.deepEqual(calls[1].params.slice(0, 8), calls[3].params);
-  assert.deepEqual(calls[3].params, [7, "%%", "2026-10-01", "2026-10-23", false, "%Ali%", "%Aziza%", "%Logoped%"]);
-  assert.ok(calls[1].sql.includes("LIMIT 20 OFFSET $9"));
+  assert.deepEqual(calls[1].params.slice(0, 9), calls[3].params);
+  assert.deepEqual(calls[3].params, [7, "%%", "2026-10-01", "2026-10-23", false, "%Ali%", "%Aziza%", "%Logoped%", 3]);
+  assert.ok(calls[1].sql.includes("LIMIT 20 OFFSET $10"));
   assert.ok(!calls[3].sql.includes("LIMIT 20"));
   await assert.rejects(listInternalLessonJournal({ ...filters, dateFrom: "2026-11-01" }), /INVALID_DATE_RANGE/);
 });
@@ -192,4 +192,18 @@ test("journal access does not follow planner permissions", async (t) => {
   assert.equal(response.statusCode, 403);
   const exported = await app.inject({ method: "GET", url: "/api/internal-lesson-journal/export" });
   assert.equal(exported.statusCode, 403);
+});
+
+
+test("journal API validates service IDs and forwards the same service filter to list and export",async(t)=>{
+  const original=pool.query,calls=[];
+  pool.query=async(sql,params)=>{calls.push({sql,params});return {rows:sql.includes('COUNT(*)')?[{total:0}]:[]};};
+  const app=Fastify();
+  app.addHook('preHandler',async request=>{request.authContext={organizationId:7,userId:2,requester:{id:2,role_id:3,is_platform_admin:true}};});
+  await app.register(journalRoutes,{prefix:'/api/internal-lesson-journal'});
+  t.after(async()=>{await app.close();pool.query=original;});
+  for(const serviceId of ['0','-1','abc']) assert.equal((await app.inject({method:'GET',url:`/api/internal-lesson-journal/?serviceId=${serviceId}`})).statusCode,400);
+  assert.equal((await app.inject({method:'GET',url:'/api/internal-lesson-journal/?serviceId=2'})).statusCode,200);
+  assert.equal((await app.inject({method:'GET',url:'/api/internal-lesson-journal/export?serviceId=2'})).statusCode,200);
+  assert.equal(calls[1].params[8],2);assert.deepEqual(calls[1].params.slice(0,9),calls[3].params);
 });

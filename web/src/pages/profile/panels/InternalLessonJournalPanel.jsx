@@ -13,7 +13,7 @@ const TEXT = {
   uz: {
     remove: "O‘chirish", removeConfirm: "Jurnaldan ushbu belgini o‘chirasizmi?",
     filter: "Filtr", excel: "Excel’ga eksport",
-    title: "Jurnal", date: "Sana", child: "Bola", specialist: "Mutaxassis", position: "Lavozim", action: "Amal",
+    title: "Jurnal", date: "Sana", child: "Bola", specialist: "Mutaxassis", position: "Lavozim", service: "Xizmat nomi", action: "Amal",
     from: "Sanadan", to: "Sanagacha", search: "Qidirish", all: "Barchasi",
     refresh: "Yangilash", close: "Yopish", loading: "Yuklanmoqda...", empty: "Jurnal yozuvlari topilmadi.", previous: "Oldingi", next: "Keyingi",
     records: "Yozuvlar", failure: "Amalni bajarib bo‘lmadi.",
@@ -23,7 +23,7 @@ const TEXT = {
   ru: {
     remove: "Удалить", removeConfirm: "Удалить эту отметку из журнала?",
     filter: "Фильтр", excel: "Экспорт в Excel",
-    title: "Журнал", date: "Дата", child: "Ребёнок", specialist: "Специалист", position: "Должность", action: "Действие",
+    title: "Журнал", date: "Дата", child: "Ребёнок", specialist: "Специалист", position: "Должность", service: "Название услуги", action: "Действие",
     from: "С даты", to: "По дату", search: "Поиск", all: "Все",
     refresh: "Обновить", close: "Закрыть", loading: "Загрузка...", empty: "Записи журнала не найдены.", previous: "Назад", next: "Далее",
     records: "Записей", failure: "Не удалось выполнить действие.",
@@ -59,10 +59,10 @@ export default function InternalLessonJournalPanel({ access, onClose }) {
       timeZone: "Asia/Tashkent", year: "numeric", month: "2-digit", day: "2-digit"
     }).formatToParts(new Date()).map((part) => [part.type, part.value]));
     const today = `${parts.year}-${parts.month}-${parts.day}`;
-    return { dateFrom: today, dateTo: today, child: "", specialist: "", position: "" };
+    return { dateFrom: today, dateTo: today, child: "", specialist: "", position: "", serviceId: "" };
   });
   const [filterOpen, setFilterOpen] = useState(false);
-  const [filterOptions, setFilterOptions] = useState({ child: [], specialist: [], position: [] });
+  const [filterOptions, setFilterOptions] = useState({ child: [], specialist: [], position: [], services: [] });
   const [filterOptionsLoading, setFilterOptionsLoading] = useState(false);
   const [filterOptionsError, setFilterOptionsError] = useState(false);
   useEffect(() => {
@@ -71,7 +71,7 @@ export default function InternalLessonJournalPanel({ access, onClose }) {
     setFilterOptionsLoading(true);
     setFilterOptionsError(false);
     request("/options", { signal: controller.signal }).then((data) => {
-      if (!controller.signal.aborted) setFilterOptions(data.filters || { child: [], specialist: [], position: [] });
+      if (!controller.signal.aborted) setFilterOptions(data.filters || { child: [], specialist: [], position: [], services: [] });
     }).catch(() => { if (!controller.signal.aborted) setFilterOptionsError(true); })
       .finally(() => { if (!controller.signal.aborted) setFilterOptionsLoading(false); });
     return () => controller.abort();
@@ -111,10 +111,10 @@ export default function InternalLessonJournalPanel({ access, onClose }) {
       for (const [key, value] of Object.entries(filters)) if (value) query.set(key, value);
       const data = await request(`/export?${query}`);
       exportExcelWorkbook(buildExportFilename("internal-lesson-journal"), [{ name: ui.title, rows: [
-        [ui.date, "ID", ui.child, ui.specialist, ui.position],
+        [ui.date, "ID", ui.child, ui.specialist, ui.position, ui.service],
         ...data.items.map((item) => [
           new Date(`${item.journalDate}T12:00:00Z`).toLocaleDateString(language === "ru" ? "ru-RU" : "uz-UZ", { timeZone: "Asia/Tashkent" }),
-          item.clientId || "", item.clientName, item.specialistName, item.positionName])
+          item.clientId || "", item.clientName, item.specialistName, item.positionName, item.serviceName || ""])
       ] }]);
     } catch (err) { setError(errorText(err.message)); }
     finally { setExporting(false); }
@@ -158,6 +158,11 @@ export default function InternalLessonJournalPanel({ access, onClose }) {
           placeholder={ui.all} searchable searchPlaceholder={ui.search} emptyText={filterOptionsLoading ? ui.loading : ui.empty}
           disabled={filterOptionsLoading || filterOptionsError} menuPortal onChange={(value) => setDraft({ ...draft, [key]: value })} />
       </div>)}
+      <div className="field"><span>{ui.service}</span>
+        <CustomSelect value={draft.serviceId} options={[{ value:"", label:ui.all }, ...(filterOptions.services || [])]}
+          placeholder={ui.all} searchable searchPlaceholder={ui.search} emptyText={filterOptionsLoading ? ui.loading : ui.empty}
+          disabled={filterOptionsLoading || filterOptionsError} menuPortal onChange={serviceId => setDraft({ ...draft, serviceId })} />
+      </div>
       {filterOptionsError && <p role="alert" className="internal-lesson-error">{ui.failure}</p>}
       </div><div className="edit-actions">
       <button type="submit" className="btn btn-primary" disabled={loading}>{ui.search}</button>
@@ -168,12 +173,12 @@ export default function InternalLessonJournalPanel({ access, onClose }) {
       <div className="all-users-table-wrap"><table className="all-users-table">
         <colgroup>
           <col className="journal-col-date" /><col className="journal-col-id" /><col className="journal-col-child" /><col className="journal-col-specialist" />
-          <col className="journal-col-position" /><col className="journal-col-actions" />
+          <col className="journal-col-position" /><col className="journal-col-service" /><col className="journal-col-actions" />
         </colgroup>
-        <thead><tr><th>{ui.date}</th><th>ID</th><th>{ui.child}</th><th>{ui.specialist}</th><th>{ui.position}</th><th>{ui.action}</th></tr></thead>
+        <thead><tr><th>{ui.date}</th><th>ID</th><th>{ui.child}</th><th>{ui.specialist}</th><th>{ui.position}</th><th>{ui.service}</th><th>{ui.action}</th></tr></thead>
         <tbody>{items.map((item) => <tr key={item.id}>
           <td>{new Date(`${item.journalDate}T12:00:00Z`).toLocaleDateString(language === "ru" ? "ru-RU" : "uz-UZ", { timeZone: "Asia/Tashkent" })}</td>
-          <td>{item.clientId || "—"}</td><td>{item.clientName}</td><td>{item.specialistName}</td><td>{item.positionName || "—"}</td>
+          <td>{item.clientId || "—"}</td><td>{item.clientName}</td><td>{item.specialistName}</td><td>{item.positionName || "—"}</td><td>{item.serviceName || "—"}</td>
           <td>
             {access.update && <div className="journal-row-actions">
               <ActionIconButton className="header-btn" onClick={() => { setCorrectionError(""); setTarget(item); }} label={ui.remove} icon="remove" />

@@ -25,12 +25,13 @@ export default async function internalLessonJournalRoutes(fastify) {
     q: { type: "string", maxLength: 255 }, dateFrom: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
     dateTo: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" }, completed: { type: "string", enum: ["true", "false"] },
     child: { type: "string", maxLength: 255 }, specialist: { type: "string", maxLength: 255 }, position: { type: "string", maxLength: 255 },
+    serviceId: { type: "integer", minimum:1, maximum:2147483647 },
     page: { type: "integer", minimum: 1, maximum: 1000000 }
   } };
   const list = (request, exportAll = false) => listInternalLessonJournal({
     organizationId: request.authContext.organizationId, search: request.query.q || "", dateFrom: request.query.dateFrom || "",
     dateTo: request.query.dateTo || "", completed: request.query.completed === undefined ? null : request.query.completed === "true", page: request.query.page || 1,
-    child: request.query.child || "", specialist: request.query.specialist || "", position: request.query.position || "", exportAll
+    child: request.query.child || "", specialist: request.query.specialist || "", position: request.query.position || "", serviceId: request.query.serviceId || null, exportAll
   });
   fastify.get("/export", { config, schema: { querystring } }, handler(PERMISSIONS.INTERNAL_JOURNAL_READ, (request) => list(request, true)));
   fastify.get("/", { config, schema: { querystring } }, handler(PERMISSIONS.INTERNAL_JOURNAL_READ, (request) => list(request)));
