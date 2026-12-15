@@ -92,5 +92,5 @@ export async function previewLessonNorm({ organizationId, input, db = pool }) {
   }).length;
   const total=counts[0].total+added;
   return { warning: total>norm.limit || counts[0].currentTotal>norm.limit
-    ? { service:norm.service,limit:norm.limit,total,currentTotal:counts[0].currentTotal } : null };
+    ? { service:norm.service,limit:norm.limit,total,...(anchor ? {currentTotal:counts[0].currentTotal} : {}) } : null };
 }

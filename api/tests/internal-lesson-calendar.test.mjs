@@ -266,6 +266,8 @@ test("norm preview is advisory, counts other specialists, and excludes the edite
   const input={weekStart:week,clientId:1,specialistId:2,serviceId:1,weekDays:[new Date(`${botToday()}T12:00:00Z`).getUTCDay() || 7]};
   const result=await previewLessonNorm({organizationId:1,input,db});
   assert.equal(result.warning.total,4);
+  // Creation displays the projected total, including the lesson about to be added.
+  assert.equal(result.warning.currentTotal ?? result.warning.total,4);
   assert.equal(result.warning.limit,3);
   assert.deepEqual(await previewLessonNorm({organizationId:1,input:{...input,weekStart:nextWeek},db}),{warning:null});
   const first=(await list(db))[0];
