@@ -50,3 +50,9 @@ export function toggleInternalLessonSeriesSelection(items, item, selected, multi
     ? selected.filter((id) => !related.includes(id))
     : [...new Set([...selected, ...related])];
 }
+
+export function formatInternalJournalDate(value, language, timestamp = false) {
+  if (!value) return "\u2014";
+  const date = new Date(timestamp ? value : `${value}T12:00:00Z`);
+  return Number.isNaN(date.getTime()) ? "\u2014" : date.toLocaleDateString(language === "ru" ? "ru-RU" : "uz-UZ", { timeZone: "Asia/Tashkent" });
+}

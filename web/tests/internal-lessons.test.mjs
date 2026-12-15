@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { getInternalLessonCards, getInternalLessonDaySummary, toggleInternalLessonDay, changeInternalLessonFilter, internalLessonWeek, shiftInternalLessonDate, formatInternalLessonDate, toggleInternalLessonSeriesSelection } from "../src/pages/profile/internal-lessons.helpers.js";
+import { getInternalLessonCards, getInternalLessonDaySummary, toggleInternalLessonDay, changeInternalLessonFilter, internalLessonWeek, shiftInternalLessonDate, formatInternalLessonDate, formatInternalJournalDate, toggleInternalLessonSeriesSelection } from "../src/pages/profile/internal-lessons.helpers.js";
 import { useProfileAccess } from "../src/pages/profile/useProfileAccess.js";
 
 test("dated school weeks and labels cross month and year boundaries correctly", () => {
@@ -104,4 +104,14 @@ test("journal-only users can open the journal without planner or schedule editin
   assert.equal(snapshot.canOpenAppointmentSchedule, false);
   assert.equal(snapshot.internalLessonsAccess.read, false);
   assert.deepEqual(snapshot.internalJournalAccess, { read: true, update: false });
+});
+
+test("journal distinguishes lesson dates from mark dates at the Tashkent midnight boundary",()=>{
+  assert.equal(formatInternalJournalDate('2026-12-14','ru'),'14.12.2026');
+  assert.equal(formatInternalJournalDate('2026-12-14T20:30:00Z','ru',true),'15.12.2026');
+  assert.equal(formatInternalJournalDate('2026-12-14T18:30:00Z','ru',true),'14.12.2026');
+  for(const language of ['ru','uz']){
+    assert.equal(formatInternalJournalDate(null,language,true),'\u2014');
+    assert.equal(formatInternalJournalDate('invalid',language,true),'\u2014');
+  }
 });

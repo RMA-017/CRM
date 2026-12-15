@@ -1,3 +1,4 @@
+import { formatInternalJournalDate } from "../internal-lessons.helpers.js";
 import { createPortal } from "react-dom";
 import { useEscapeKey } from "../../../lib/use-escape-key.js";
 import ActionIconButton from "../../../components/ActionIconButton.jsx";
@@ -13,7 +14,7 @@ const TEXT = {
   uz: {
     remove: "O‘chirish", removeConfirm: "Jurnaldan ushbu belgini o‘chirasizmi?",
     filter: "Filtr", excel: "Excel’ga eksport",
-    title: "Jurnal", date: "Sana", child: "Bola", specialist: "Mutaxassis", position: "Lavozim", service: "Xizmat nomi", action: "Amal",
+    title: "Jurnal", date: "Dars sanasi", markedDate: "Otmetka sanasi", child: "Bola", specialist: "Mutaxassis", position: "Lavozim", service: "Xizmat nomi", action: "Amal",
     from: "Sanadan", to: "Sanagacha", search: "Qidirish", all: "Barchasi",
     refresh: "Yangilash", close: "Yopish", loading: "Yuklanmoqda...", empty: "Jurnal yozuvlari topilmadi.", previous: "Oldingi", next: "Keyingi",
     records: "Yozuvlar", failure: "Amalni bajarib bo‘lmadi.",
@@ -23,7 +24,7 @@ const TEXT = {
   ru: {
     remove: "Удалить", removeConfirm: "Удалить эту отметку из журнала?",
     filter: "Фильтр", excel: "Экспорт в Excel",
-    title: "Журнал", date: "Дата", child: "Ребёнок", specialist: "Специалист", position: "Должность", service: "Название услуги", action: "Действие",
+    title: "Журнал", date: "Дата занятия", markedDate: "Дата отметки", child: "Ребёнок", specialist: "Специалист", position: "Должность", service: "Название услуги", action: "Действие",
     from: "С даты", to: "По дату", search: "Поиск", all: "Все",
     refresh: "Обновить", close: "Закрыть", loading: "Загрузка...", empty: "Записи журнала не найдены.", previous: "Назад", next: "Далее",
     records: "Записей", failure: "Не удалось выполнить действие.",
@@ -111,9 +112,9 @@ export default function InternalLessonJournalPanel({ access, onClose }) {
       for (const [key, value] of Object.entries(filters)) if (value) query.set(key, value);
       const data = await request(`/export?${query}`);
       exportExcelWorkbook(buildExportFilename("internal-lesson-journal"), [{ name: ui.title, rows: [
-        [ui.date, "ID", ui.child, ui.specialist, ui.position, ui.service],
+        [ui.date, ui.markedDate, "ID", ui.child, ui.specialist, ui.position, ui.service],
         ...data.items.map((item) => [
-          new Date(`${item.journalDate}T12:00:00Z`).toLocaleDateString(language === "ru" ? "ru-RU" : "uz-UZ", { timeZone: "Asia/Tashkent" }),
+          formatInternalJournalDate(item.journalDate, language), formatInternalJournalDate(item.recordedAt, language, true),
           item.clientId || "", item.clientName, item.specialistName, item.positionName, item.serviceName || ""])
       ] }]);
     } catch (err) { setError(errorText(err.message)); }
@@ -172,12 +173,13 @@ export default function InternalLessonJournalPanel({ access, onClose }) {
     {loading ? <p role="status">{ui.loading}</p> : <>
       <div className="all-users-table-wrap"><table className="all-users-table">
         <colgroup>
-          <col className="journal-col-date" /><col className="journal-col-id" /><col className="journal-col-child" /><col className="journal-col-specialist" />
+          <col className="journal-col-date" /><col className="journal-col-marked-date" /><col className="journal-col-id" /><col className="journal-col-child" /><col className="journal-col-specialist" />
           <col className="journal-col-position" /><col className="journal-col-service" /><col className="journal-col-actions" />
         </colgroup>
-        <thead><tr><th>{ui.date}</th><th>ID</th><th>{ui.child}</th><th>{ui.specialist}</th><th>{ui.position}</th><th>{ui.service}</th><th>{ui.action}</th></tr></thead>
+        <thead><tr><th>{ui.date}</th><th>{ui.markedDate}</th><th>ID</th><th>{ui.child}</th><th>{ui.specialist}</th><th>{ui.position}</th><th>{ui.service}</th><th>{ui.action}</th></tr></thead>
         <tbody>{items.map((item) => <tr key={item.id}>
-          <td>{new Date(`${item.journalDate}T12:00:00Z`).toLocaleDateString(language === "ru" ? "ru-RU" : "uz-UZ", { timeZone: "Asia/Tashkent" })}</td>
+          <td>{formatInternalJournalDate(item.journalDate, language)}</td>
+          <td>{formatInternalJournalDate(item.recordedAt, language, true)}</td>
           <td>{item.clientId || "—"}</td><td>{item.clientName}</td><td>{item.specialistName}</td><td>{item.positionName || "—"}</td><td>{item.serviceName || "—"}</td>
           <td>
             {access.update && <div className="journal-row-actions">
