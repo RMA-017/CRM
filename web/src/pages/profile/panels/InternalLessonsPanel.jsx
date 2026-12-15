@@ -16,6 +16,7 @@ const PLANNER_DAY_LABELS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Frida
 const TEXT = {
   uz: {
     cardClickHint: "Bir marta bosish — shu darslarni tanlash. Ikki marta bosish yoki Enter — tahrirlash.",
+    normWillExceed: "Haftalik norma oshadi",
     normLimit: "norma", normWeek: "bu haftada", normExceeded: "Haftalik norma oshmoqda", normCheckFailed: "Normani tekshirib bo‘lmadi.",
     theseLessons: "Faqat shu haftadagi darslar", futureWeeks: "Shu va keyingi haftalar",
     single: "Faqat shu dars", future: "Shu va keyingi darslar", scope: "Qo‘llash",
@@ -51,6 +52,7 @@ const TEXT = {
   },
   ru: {
     cardClickHint: "Один щелчок — выбрать связанные занятия. Двойной щелчок или Enter — изменить занятие.",
+    normWillExceed: "Недельная норма будет превышена",
     normLimit: "норма", normWeek: "за неделю", normExceeded: "Недельная норма превышена", normCheckFailed: "Не удалось проверить норму.",
     theseLessons: "Только эти занятия", futureWeeks: "Эта и последующие недели",
     single: "Только это занятие", future: "Это и последующие занятия", scope: "Применить",
@@ -94,7 +96,8 @@ async function request(path, options = {}) {
 }
 
 function normWarningText(ui, warning) {
-  return `${warning.service}: ${ui.normLimit} ${warning.limit}, ${ui.normWeek} ${warning.total}`;
+  const current = warning.currentTotal ?? warning.total;
+  return `${warning.service}: ${ui.normLimit} ${warning.limit}, ${ui.normWeek} ${current}`;
 }
 
 function LessonEditor({ form, setForm, options, ui, access, saving, error, weekStart, onSave, onDelete, onClose }) {
@@ -164,7 +167,7 @@ function LessonEditor({ form, setForm, options, ui, access, saving, error, weekS
             {ui.dayNames[day]}{options.weekDays.includes(day) ? "" : ` (${ui.closed})`}
           </label>)}
         </fieldset>
-        {normWarning && <p role="status" className="internal-lesson-norm-hint">{ui.normExceeded}: {normWarningText(ui,normWarning)}</p>}
+        {normWarning && <p role="status" className="internal-lesson-norm-hint">{normWarning.currentTotal !== undefined && normWarning.currentTotal <= normWarning.limit ? ui.normWillExceed : ui.normExceeded}: {normWarningText(ui,normWarning)}</p>}
         {normCheckFailed && <p role="status" className="internal-lesson-norm-hint">{ui.normCheckFailed}</p>}
         {form.id && form.weekDays.length === 0 && <p role="status" className="internal-lesson-error">{ui.emptyDays}</p>}
         <div className="internal-lesson-editor-actions">

@@ -316,7 +316,7 @@ test("service migration retains unclassified legacy lessons and starts with empt
 
 test("new lessons require an active service in the same organization, independently of specialist position",async(t)=>{
   const db=await fixture(t);
-  const create=serviceId=>performCalendarAction({organizationId:1,db,action:{kind:'create',weekStart:week,input:{clientId:1,specialistId:1,weekDays:[1],serviceId}}});
+  const create=serviceId=>performCalendarAction({organizationId:1,db,action:{kind:'create',weekStart:week,input:{clientId:1,specialistId:1,weekDays:[new Date(`${botToday()}T12:00:00Z`).getUTCDay() || 7],serviceId}}});
   await assert.rejects(create(null),/SERVICE_REQUIRED/);
   await assert.rejects(create(3),/INVALID_SERVICE/);
   await assert.rejects(create(999),/INVALID_SERVICE/);
@@ -353,8 +353,8 @@ test("bulk service assignment classifies future occurrences without rewriting ol
   const before=await list(db);
   await action(db,before[0],'bulkUpdate',{scope:'future',items:before.map(row=>({id:row.id,revision:row.revision})),serviceId:1});
   const rows=await list(db);
-  assert.ok(rows.filter(row=>row.scheduleDate<botToday()).every(row=>row.serviceId===null));
-  assert.ok(rows.filter(row=>row.scheduleDate>=botToday()).every(row=>row.serviceId===1 && row.serviceName==='ABA'));
+  assert.ok(rows.filter(row=>row.scheduleDate<week).every(row=>row.serviceId===null));
+  assert.ok(rows.filter(row=>row.scheduleDate>=week).every(row=>row.serviceId===1 && row.serviceName==='ABA'));
   assert.ok((await list(db,nextWeek)).every(row=>row.serviceId===1));
 });
 
@@ -391,7 +391,7 @@ for (const kind of ["update","bulkUpdate"]) test(`${kind}: mixed groups change p
   const selections=[{id:marked.id,revision:marked.revision},...rows.map(row=>({id:row.id,revision:row.revision}))];
   await saveLessonNorm({organizationId:1,serviceId:2,weeklyLimit:1,db});
   const preview=await previewLessonNorm({organizationId:1,input:{clientId:1,specialistId:1,serviceId:2,lessonId:rows[0].id,scope:'future',weekStart:week,weekDays:[1,2,3,4,5,6,7]},db});
-  const remainingDays=7-(new Date(`${botToday()}T12:00:00Z`).getUTCDay() || 7);
+  const remainingDays=6; // All seven selected-week dates except the protected confirmed lesson.
   assert.equal(preview.warning?.total || 0,remainingDays>1 ? remainingDays : 0);
   if(kind==='update') await action(db,{...rows[0],scheduleDate:shiftBotDate(botToday(),-1)},'update',{
     scope:'future',input:{clientId:1,specialistId:1,serviceId:2,weekDays:[1,2,3,4,5,6,7]}
@@ -625,4 +625,31 @@ test("calendar generation leaves ended rules untouched and export skips unused n
   const queries=[],proxy={query:async(sql,params)=>{queries.push(sql);return db.query(sql,params);}};
   const exported=await listInternalLessonCalendar({organizationId:1,dateFrom:week,dateTo:shiftBotDate(week,6),exportAll:true,db:proxy});
   assert.equal(exported.items.length,3);assert.ok(!queries.some(sql=>sql.includes('WITH ranked AS')));
+});
+
+
+test("six weekly lessons across specialists remain six in warnings and unchanged edit previews, including confirmed lessons",async(t)=>{
+  const db=await fixture(t,async connection=>connection.exec('UPDATE internal_lessons SET week_days=ARRAY[1,2,3]::smallint[]'));
+  await assignService(db,1);await saveLessonNorm({organizationId:1,serviceId:1,weeklyLimit:2,db});
+  await db.query(`INSERT INTO internal_lessons(organization_id,client_id,specialist_id,service_id,week_days,starts_on)
+    VALUES(1,1,2,1,ARRAY[4,5,6]::smallint[],$1::date)`,[week]);
+  let rows=await list(db);assert.equal(rows.length,6);
+  assert.equal(rows.filter(row=>row.normWarning).length,4);
+  assert.ok(rows.filter(row=>row.normWarning).every(row=>row.normWarning.total===6));
+  const marked=rows.find(row=>row.specialistId===1 && row.weekDays[0]===1);
+  await setInternalLessonCompletion({organizationId:1,specialistId:1,lessonId:marked.id,expectedClientId:1,date:marked.scheduleDate,completed:true,telegramUserId:10,db});
+  rows=await list(db);const anchor=rows.find(row=>row.specialistId===1 && row.weekDays[0]===2);
+  for(const scope of ['week','future']){
+    const preview=await previewLessonNorm({organizationId:1,input:{clientId:1,specialistId:1,serviceId:1,lessonId:anchor.id,scope,weekStart:week,weekDays:[1,2,3]},db});
+    assert.equal(preview.warning.total,6);
+  }
+  const single=await previewLessonNorm({organizationId:1,input:{clientId:1,specialistId:1,serviceId:1,lessonId:anchor.id,scope:'single',weekStart:week,weekDays:[2]},db});
+  assert.equal(single.warning.total,6);
+  assert.equal(single.warning.currentTotal,6);
+  const reduced=await previewLessonNorm({organizationId:1,input:{clientId:1,specialistId:1,serviceId:1,lessonId:anchor.id,scope:'week',weekStart:week,weekDays:[1,2]},db});
+  assert.equal(reduced.warning.currentTotal,6);assert.equal(reduced.warning.total,5);
+  // Preview does not mutate actual lessons; save then yields the projected five.
+  assert.equal((await list(db)).length,6);
+  await action(db,anchor,'update',{scope:'week',input:{clientId:1,specialistId:1,serviceId:1,weekDays:[1,2]}});
+  assert.equal((await list(db)).length,5);
 });

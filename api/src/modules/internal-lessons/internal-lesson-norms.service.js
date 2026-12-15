@@ -77,18 +77,20 @@ export async function previewLessonNorm({ organizationId, input, db = pool }) {
           AND j.source_specialist_id=o.specialist_id AND j.schedule_date=o.schedule_date AND j.completed)`, [organizationId,anchor.group_id,start,to]);
     rows.forEach(row=>protectedDates.add(row.date));
   }
-  const {rows:counts}=await db.query(`SELECT COUNT(*)::integer AS total FROM internal_lesson_occurrences o
+  const replaced = `($6::integer IS NULL OR NOT (CASE WHEN $7::boolean THEN o.group_id IS NOT DISTINCT FROM $8::integer AND o.schedule_date >= $9::date
+    AND NOT EXISTS (SELECT 1 FROM internal_lesson_completions j WHERE j.organization_id=o.organization_id
+      AND j.source_lesson_id=o.source_lesson_id AND j.source_client_id=o.client_id
+      AND j.source_specialist_id=o.specialist_id AND j.schedule_date=o.schedule_date AND j.completed) ELSE o.id=$6 END))`;
+  const {rows:counts}=await db.query(`SELECT COUNT(*)::integer AS "currentTotal",
+      COUNT(*) FILTER (WHERE ${replaced})::integer AS total FROM internal_lesson_occurrences o
     WHERE o.organization_id=$1 AND o.client_id=$2 AND o.service_id=$3 AND NOT o.removed
-      AND o.schedule_date BETWEEN $4::date AND $5::date
-      AND ($6::integer IS NULL OR NOT (CASE WHEN $7::boolean THEN o.group_id IS NOT DISTINCT FROM $8::integer AND o.schedule_date >= $9::date
-        AND NOT EXISTS (SELECT 1 FROM internal_lesson_completions j WHERE j.organization_id=o.organization_id
-          AND j.source_lesson_id=o.source_lesson_id AND j.source_client_id=o.client_id
-          AND j.source_specialist_id=o.specialist_id AND j.schedule_date=o.schedule_date AND j.completed) ELSE o.id=$6 END))`,
+      AND o.schedule_date BETWEEN $4::date AND $5::date`,
     [organizationId,input.clientId,norm.id,from,to,anchor?.id||null,future,anchor?.group_id||null,start]);
   const added=input.weekDays.filter(day=>{
     const date=shiftBotDate(from,day-1);
     return date>=start && !protectedDates.has(date);
   }).length;
   const total=counts[0].total+added;
-  return { warning: total>norm.limit ? { service:norm.service,limit:norm.limit,total } : null };
+  return { warning: total>norm.limit || counts[0].currentTotal>norm.limit
+    ? { service:norm.service,limit:norm.limit,total,currentTotal:counts[0].currentTotal } : null };
 }
