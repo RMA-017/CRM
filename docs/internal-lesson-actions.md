@@ -8,11 +8,21 @@ node --env-file=.env scripts/migrate.mjs
 ```
 
 - Previous/next buttons select a dated calendar week. Weekday badges show completed/total for that week. Empty placeholders do not count.
+- While a week or saved schedule reloads, keep the existing grid mounted and inert with
+  a loading indicator. This preserves page height and horizontal scroll instead of
+  collapsing the document and resetting the user's scroll position.
 - The migration snapshots existing weekly rules into the current Tashkent week. It preserves the original journal and its audit events, attaches current-week marks, and does not invent pending schedules for older weeks.
 - `internal_lessons` contains recurring rules with effective start/end dates. `internal_lesson_occurrences` contains dated lessons and name/position snapshots. Week materialization is incremental and idempotent, with an organization lock only when new dates need generation.
 - Creating with single scope adds exactly one selected date. Creating with future scope repeats selected weekdays starting today, or from the selected future week. Calendar requests can look up to two years ahead; export ranges are limited to one year per request.
 - Editing/deleting one occurrence affects only that date, including a pending past date. Dragging moves only one occurrence within its week. A move onto another date of the same rule is rejected; an independent extra lesson can be created with +.
 - Editing a recurring lesson offers two scopes: only the selected week, or that week and subsequent pending lessons. Both use the selected weekdays; earlier weeks remain unchanged. Confirmed occurrences are retained.
+- In the single-lesson editor, checked weekdays select the lessons to edit or delete.
+  Unchecked weekdays retain their existing lessons, IDs, attributes and attendance.
+  The editor sends `targetWeekDays` on both edit and delete requests; an empty selection
+  disables both buttons instead of deleting the group. The scope controls whether the
+  selected weekdays change only in this week or also in subsequent weeks.
+  The preview uses the same target weekdays when replacing projected counts. Callers
+  without `targetWeekDays`, including the bulk editor, retain their existing semantics.
 - Week-only editing creates a bounded override. The unedited future continuation retains its existing occurrence IDs, snapshots, completion marks and norm ordering. New dates beyond the previous generation horizon retain the original future pattern.
 - Logical group IDs connect overrides and continuations, so later future-scope edits affect subsequent versions of the same group. Independently created schedules remain separate, even for the same child and specialist. Finite groups keep their known end boundary.
 - Single-click selects the matching group including confirmed cards; double-click opens its editor. Confirmed weekdays are dimmed and disabled. Save/Delete on a confirmed card shows the localized journal-first alert. Pending recurring cards default to selected-week scope. Single-date lessons retain single-date editing.
@@ -54,8 +64,16 @@ additions above the configured limit receive the 14px warning badge. Services wi
 configured limit and unclassified legacy lessons have no warning. Renaming a service does
 not reset or split its count. Changing a specialist's position has no effect on counts.
 
-The query restricts counting to the displayed children and uses a partial weekly service
-index. Rule creation order and occurrence identity determine which additions exceed the
+Calendar reads and norm previews share service resolution. An occurrence's explicit service
+always wins. If missing, use its completed journal snapshot, then its directly linked
+classified rule only when organization, group, child, specialist and date range match.
+This includes retained legacy confirmed lessons after classifying their group, without
+rewriting attendance snapshots. Unmarking and remarking do not drop the weekly count.
+Unrelated rules and genuinely unclassified lessons never supply a guessed service.
+No new database migration is needed for this read-time resolution.
+
+The query restricts counting to the displayed children and current-week dates.
+Rule creation order and occurrence identity determine which additions exceed the
 limit. Moving between weekdays preserves ordering; changing a card's service gives it a
 new position in the new service group.
 

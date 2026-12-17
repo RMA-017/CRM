@@ -1,5 +1,6 @@
 import pool from "../../config/db.js";
 import { botToday, isBotDate, shiftBotDate } from "../telegram-bot/telegram-calendar.js";
+import { inheritedLessonServiceJoin, resolvedLessonServiceId } from "./internal-lesson-service-resolution.js";
 
 function weekStart(date = botToday()) {
   return shiftBotDate(date, 1 - (new Date(`${date}T12:00:00Z`).getUTCDay() || 7));
@@ -36,10 +37,11 @@ export async function attachLessonNormWarnings({ organizationId, items, dateFrom
   // Rule creation order and occurrence identity determine which cards were added last.
   const { rows } = await db.query(`WITH ranked AS (
     SELECT o.id, n.weekly_limit AS "limit", p.name AS service,
-      COUNT(*) OVER(PARTITION BY o.client_id,o.service_id)::integer AS total,
-      ROW_NUMBER() OVER(PARTITION BY o.client_id,o.service_id ORDER BY o.norm_added_order,o.id) AS ordinal
+      COUNT(*) OVER(PARTITION BY o.client_id,${resolvedLessonServiceId})::integer AS total,
+      ROW_NUMBER() OVER(PARTITION BY o.client_id,${resolvedLessonServiceId} ORDER BY o.norm_added_order,o.id) AS ordinal
     FROM internal_lesson_occurrences o
-    JOIN internal_lesson_service_norms n ON n.organization_id=o.organization_id AND n.service_id=o.service_id
+    ${inheritedLessonServiceJoin}
+    JOIN internal_lesson_service_norms n ON n.organization_id=o.organization_id AND n.service_id=${resolvedLessonServiceId}
     JOIN service_catalog p ON p.organization_id=n.organization_id AND p.id=n.service_id
     WHERE o.organization_id=$1 AND NOT o.removed AND o.schedule_date BETWEEN $2::date AND $3::date AND o.client_id = ANY($4::integer[])
   ) SELECT id,"limit",total,service FROM ranked WHERE ordinal > "limit"`, [organizationId, from, to, clientIds]);
@@ -78,14 +80,16 @@ export async function previewLessonNorm({ organizationId, input, db = pool }) {
     rows.forEach(row=>protectedDates.add(row.date));
   }
   const replaced = `($6::integer IS NULL OR NOT (CASE WHEN $7::boolean THEN o.group_id IS NOT DISTINCT FROM $8::integer AND o.schedule_date >= $9::date
+    AND ($10::smallint[] IS NULL OR EXTRACT(ISODOW FROM o.schedule_date)::smallint=ANY($10::smallint[]))
     AND NOT EXISTS (SELECT 1 FROM internal_lesson_completions j WHERE j.organization_id=o.organization_id
       AND j.source_lesson_id=o.source_lesson_id AND j.source_client_id=o.client_id
       AND j.source_specialist_id=o.specialist_id AND j.schedule_date=o.schedule_date AND j.completed) ELSE o.id=$6 END))`;
   const {rows:counts}=await db.query(`SELECT COUNT(*)::integer AS "currentTotal",
       COUNT(*) FILTER (WHERE ${replaced})::integer AS total FROM internal_lesson_occurrences o
-    WHERE o.organization_id=$1 AND o.client_id=$2 AND o.service_id=$3 AND NOT o.removed
+    ${inheritedLessonServiceJoin}
+    WHERE o.organization_id=$1 AND o.client_id=$2 AND ${resolvedLessonServiceId}=$3 AND NOT o.removed
       AND o.schedule_date BETWEEN $4::date AND $5::date`,
-    [organizationId,input.clientId,norm.id,from,to,anchor?.id||null,future,anchor?.group_id||null,start]);
+    [organizationId,input.clientId,norm.id,from,to,anchor?.id||null,future,anchor?.group_id||null,start,input.targetWeekDays||null]);
   const added=input.weekDays.filter(day=>{
     const date=shiftBotDate(from,day-1);
     return date>=start && !protectedDates.has(date);

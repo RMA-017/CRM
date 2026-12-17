@@ -40,7 +40,6 @@ const TEXT = {
     choose: "Jadvalni ochish uchun bola yoki mutaxassisni tanlang.", add: "Dars qo‘shish", edit: "Darsni o‘zgartirish",
     save: "Saqlash", remove: "Darsni o‘chirish", close: "Yopish", loading: "Yuklanmoqda...", retry: "Yangilash",
     days: "Hafta kunlari",
-    emptyDays: "Barcha kunlar olib tashlangan. Saqlash bosilganda bu dars o‘chiriladi.",
     inactive: "Faol emas", closed: "Ish kuni emas",
     hidden: "Sozlamada yopilgan kunlardagi darslar", noDays: "Ish kunlari belgilanmagan.",
     failure: "Amalni bajarib bo‘lmadi.",
@@ -76,7 +75,6 @@ const TEXT = {
     choose: "Выберите ребёнка или специалиста, чтобы открыть расписание.", add: "Добавить занятие", edit: "Изменить занятие",
     save: "Сохранить", remove: "Удалить занятие", close: "Закрыть", loading: "Загрузка...", retry: "Обновить",
     days: "Дни недели",
-    emptyDays: "Все дни сняты. При сохранении это занятие будет удалено.",
     inactive: "Неактивен", closed: "Нерабочий день",
     hidden: "Занятия в днях, закрытых в настройках", noDays: "Рабочие дни не указаны.",
     failure: "Не удалось выполнить действие.",
@@ -111,7 +109,7 @@ function LessonEditor({ form, setForm, options, ui, access, saving, error, weekS
     const timer=setTimeout(()=>{
       request("/norms/preview",{method:"POST",signal:controller.signal,headers:{"Content-Type":"application/json"},body:JSON.stringify({
         clientId:Number(form.clientId),specialistId:Number(form.specialistId),serviceId:Number(form.serviceId),weekDays:form.weekDays,weekStart,
-        scope:form.scope, ...(form.id?{lessonId:form.id}:{})
+        scope:form.scope, ...(form.id?{lessonId:form.id,targetWeekDays:form.weekDays}:{})
       })}).then(data=>{if(!controller.signal.aborted)setNormWarning(data.warning);})
         .catch(()=>{if(!controller.signal.aborted)setNormCheckFailed(true);});
     },200);
@@ -169,11 +167,10 @@ function LessonEditor({ form, setForm, options, ui, access, saving, error, weekS
         </fieldset>
         {normWarning && <p role="status" className="internal-lesson-norm-hint">{normWarning.currentTotal !== undefined && normWarning.currentTotal <= normWarning.limit ? ui.normWillExceed : ui.normExceeded}: {normWarningText(ui,normWarning)}</p>}
         {normCheckFailed && <p role="status" className="internal-lesson-norm-hint">{ui.normCheckFailed}</p>}
-        {form.id && form.weekDays.length === 0 && <p role="status" className="internal-lesson-error">{ui.emptyDays}</p>}
         <div className="internal-lesson-editor-actions">
-          {form.id && (form.completed || form.weekDays.length > 0) && access.delete && <ActionIconButton type="button" className="header-btn internal-lesson-delete" disabled={saving}
+          {form.id && access.delete && <ActionIconButton type="button" className="header-btn internal-lesson-delete" disabled={saving || !form.weekDays.length}
             onClick={onDelete} label={ui.remove} icon="remove" />}
-          <ActionIconButton type="submit" className="btn" disabled={saving || (form.completed ? !access.update : form.id && !form.weekDays.length ? !access.delete : !editable)} label={saving ? ui.loading : form.id && !form.weekDays.length ? ui.remove : ui.save} icon={form.id && !form.weekDays.length ? "remove" : "save"} />
+          <ActionIconButton type="submit" className="btn" disabled={saving || !form.weekDays.length || (form.completed ? !access.update : !editable)} label={saving ? ui.loading : ui.save} icon="save" />
         </div>
       </form>
     </dialog>, document.body
@@ -195,6 +192,7 @@ export default function InternalLessonsPanel({ access, onClose, currentUserId = 
   const [exportRange, setExportRange] = useState(null);
   const [exportError, setExportError] = useState("");
   const [loading, setLoading] = useState(false);
+  const calendarBusy = loading || optionsLoading;
   const [listError, setListError] = useState("");
   const [actionError, setActionError] = useState("");
   const [revision, setRevision] = useState(0);
@@ -249,9 +247,9 @@ export default function InternalLessonsPanel({ access, onClose, currentUserId = 
 
   useEffect(() => {
     const controller = new AbortController();
-    setItems([]);
     setListError("");
-    if (optionsLoading || optionsError || (!filter.clientId && !filter.specialistId)) { setLoading(false); return () => controller.abort(); }
+    if (!filter.clientId && !filter.specialistId) { setItems([]); setLoading(false); return () => controller.abort(); }
+    if (optionsLoading || optionsError) { setLoading(false); return () => controller.abort(); }
     setLoading(true);
     const params = new URLSearchParams();
     if (filter.clientId) params.set("clientId", filter.clientId);
@@ -271,12 +269,12 @@ export default function InternalLessonsPanel({ access, onClose, currentUserId = 
   function changeFilter(field, value) {
     setActionError("");
     setSelected([]); setSelectionMode(false); setMultipleSelection(false); drag.current = null; setDragOverDay(null);
-    setItems([]);
     setLoading(Boolean(value || (field === "clientId" ? filter.specialistId : filter.clientId)));
     setFilter((current) => changeInternalLessonFilter(current, field, value));
   }
 
   function openEditor(day, item = null) {
+    if(calendarBusy || saving) return;
     if (!item && !access.create) return;
     setFormError("");
     const related = item ? items.filter(other => other.id === item.id || isSameInternalLessonGroup(item, other)) : [];
@@ -294,7 +292,8 @@ export default function InternalLessonsPanel({ access, onClose, currentUserId = 
     event.preventDefault();
     if (busyRef.current) return;
     if (form.completed) { window.alert(ui.completedLocked); return; }
-    const deleting = form.id && (forceDelete || form.weekDays.length === 0);
+    if(!form.weekDays.length) { setFormError(errorText('INVALID_DAYS')); return; }
+    const deleting = form.id && forceDelete;
     if (deleting && !access.delete) return;
     if (!deleting && (!form.clientId || !form.specialistId || !form.weekDays.length)) {
       setFormError(errorText(!form.clientId ? "INVALID_CLIENT" : !form.specialistId ? "INVALID_SPECIALIST" : "INVALID_DAYS")); return;
@@ -306,7 +305,7 @@ export default function InternalLessonsPanel({ access, onClose, currentUserId = 
     try {
       const kind = deleting ? "delete" : form.id ? "update" : "create";
       await request("/calendar/actions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind, weekStart, scope: form.scope,
-        ...(form.id ? { items: [{ id: form.id, revision: form.revision }] } : {}),
+        ...(form.id ? { items: [{ id: form.id, revision: form.revision }], targetWeekDays: form.weekDays } : {}),
         ...(!deleting ? { input: { clientId: Number(form.clientId), specialistId: Number(form.specialistId), ...(form.serviceId ? { serviceId: Number(form.serviceId) } : {}), weekDays: form.weekDays } } : {}) }) });
       setSelected([]);
       setForm(null);
@@ -326,6 +325,7 @@ export default function InternalLessonsPanel({ access, onClose, currentUserId = 
   }
 
   function openBulk(kind) {
+    if(calendarBusy || saving) return;
     setFormError("");
     const lessons = items.filter((item) => selected.includes(item.id));
     setBulk({ kind, scope: "future", items: lessons.map((item) => ({ id: item.id, revision: item.revision })),
@@ -335,19 +335,19 @@ export default function InternalLessonsPanel({ access, onClose, currentUserId = 
   function dropLesson(event, day) {
     event.preventDefault(); event.stopPropagation(); setDragOverDay(null);
     const source = drag.current; drag.current = null;
-    if (!source || source.day === day || !access.update || loading || saving || selectionMode) return;
+    if (!source || source.day === day || !access.update || calendarBusy || saving || selectionMode) return;
     suppressClickUntil.current = Date.now() + 300;
     void runAction({ kind: "move", items: [{ id: source.id, revision: source.revision }], fromDay: source.day, toDay: day });
   }
 
   function renderCard(item, index, day) {
-    const cardLabel = item ? specialistMode ? item.clientName : showPositions ? item.positionName || "—" : item.specialistName : "";
+    const cardLabel = item ? specialistMode ? item.clientShortName || item.clientName : showPositions ? item.positionName || "—" : item.specialistName : "";
     return item ? <button type="button" key={item.id} className={`internal-lesson-card ${item.completionByDay?.[day] ? "is-confirmed" : "is-pending"} ${item.normWarning ? "has-norm-warning" : ""} ${selectionMode && selected.includes(item.id) ? "is-selected" : ""}`}
-      disabled={saving} draggable={access.update && !item.completed && !saving && !selectionMode}
+      disabled={saving || calendarBusy} draggable={access.update && !item.completed && !saving && !calendarBusy && !selectionMode}
       aria-pressed={selectionMode ? selected.includes(item.id) : undefined}
       onDragStart={(event) => { drag.current = { id: item.id, revision: item.revision, day }; event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", String(item.id)); }}
       onDragEnd={() => { drag.current = null; setDragOverDay(null); suppressClickUntil.current = Date.now() + 300; }}
-      aria-label={`${ui.edit}: ${item.clientName}, ${item.specialistName}, ${ui.dayNames[day]}, ${item.completionByDay?.[day] ? ui.confirmed : ui.pending}`}
+      aria-label={`${ui.edit}: ${item.clientName}, ${item.specialistName}, ${item.serviceName || ""}, ${ui.dayNames[day]}, ${item.completionByDay?.[day] ? ui.confirmed : ui.pending}`}
       aria-description={ui.cardClickHint}
       onClick={(event) => {
         if (Date.now() < suppressClickUntil.current || event.detail > 1 || !(access.update || access.delete)) return;
@@ -361,10 +361,11 @@ export default function InternalLessonsPanel({ access, onClose, currentUserId = 
       onKeyDown={(event) => {
         if (event.key === "Enter") { event.preventDefault(); setSelected([]); setSelectionMode(false); setMultipleSelection(false); openEditor(day, item); }
       }}>
-      <strong title={item && !specialistMode ? [item.specialistName, item.positionName].filter(Boolean).join(" · ") : cardLabel}>{cardLabel}</strong>
+      <strong title={!specialistMode ? [item.specialistName, item.positionName].filter(Boolean).join(" · ") : item.clientName}>{cardLabel}</strong>
+      {item.serviceName && <small className="internal-lesson-card-service" title={item.serviceName}>{item.serviceName}</small>}
       {item.normWarning && <span className="internal-lesson-norm-warning" title={normWarningText(ui,item.normWarning)} aria-label={normWarningText(ui,item.normWarning)}>!</span>}
     </button> : <button type="button" key={`empty-${index}`} className="internal-lesson-card is-empty"
-      disabled={!access.create} aria-label={`${ui.add}: ${ui.dayNames[day]}, ${index + 1}`}
+      disabled={!access.create || saving || calendarBusy} aria-label={`${ui.add}: ${ui.dayNames[day]}, ${index + 1}`}
       onClick={() => openEditor(day)}><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M12 5v14M5 12h14" /></svg></button>;
   }
 
@@ -402,12 +403,12 @@ export default function InternalLessonsPanel({ access, onClose, currentUserId = 
         <div className="internal-lesson-selection-controls">
     {selectionMode && <div className="internal-lesson-bulk-toolbar" role="group" aria-label={ui.selected} title={ui.allDaysNotice}>
       <span className="internal-lesson-selection-count" aria-label={`${ui.selected}: ${selected.length}`}>{selected.length}</span>
-      <ActionIconButton className="header-btn" label={ui.selectAll} icon="check" disabled={saving || loading} onClick={() => setSelected(items.map((item) => item.id))} />
-      {access.update && <ActionIconButton className="header-btn" label={ui.bulkEdit} icon="edit" disabled={saving || !selected.length} onClick={() => openBulk("bulkUpdate")} />}
-      {access.delete && <ActionIconButton className="header-btn" label={ui.bulkDelete} icon="remove" disabled={saving || !selected.length} onClick={() => openBulk("bulkDelete")} />}
+      <ActionIconButton className="header-btn" label={ui.selectAll} icon="check" disabled={saving || calendarBusy} onClick={() => setSelected(items.map((item) => item.id))} />
+      {access.update && <ActionIconButton className="header-btn" label={ui.bulkEdit} icon="edit" disabled={saving || calendarBusy || !selected.length} onClick={() => openBulk("bulkUpdate")} />}
+      {access.delete && <ActionIconButton className="header-btn" label={ui.bulkDelete} icon="remove" disabled={saving || calendarBusy || !selected.length} onClick={() => openBulk("bulkDelete")} />}
     </div>}
         {hasSelection && (access.update || access.delete) && <ActionIconButton className="header-btn" label={selectionMode ? ui.clearSelection : ui.selectMode} icon={selectionMode ? "close" : "check"}
-          disabled={saving || loading} aria-pressed={selectionMode} onClick={() => { setMultipleSelection(!selectionMode); setSelectionMode((value) => !value); setSelected([]); }} />}
+          disabled={saving || calendarBusy} aria-pressed={selectionMode} onClick={() => { setMultipleSelection(!selectionMode); setSelectionMode((value) => !value); setSelected([]); }} />}
         </div>
         {filter.clientId && <ActionIconButton className="header-btn" icon="swap" aria-pressed={showPositions}
           label={showPositions ? ui.showNames : ui.showPositions} onClick={() => setShowPositions((value) => !value)} />}
@@ -418,8 +419,9 @@ export default function InternalLessonsPanel({ access, onClose, currentUserId = 
     </div>
     {(optionsError || listError) && <p role="alert" className="internal-lesson-error">{optionsError || listError}</p>}
     {actionError && <p role="alert" className="internal-lesson-error">{actionError}</p>}
-    {optionsLoading ? <p role="status">{ui.loading}</p> : optionsError ? null : <>
-      {!hasSelection ? <p className="all-users-state">{ui.choose}</p> : loading ? <p role="status">{ui.loading}</p> : !listError && <>
+    {optionsLoading && !options.weekDays.length ? <p role="status">{ui.loading}</p> : optionsError ? null : <>
+      {!hasSelection ? <p className="all-users-state">{ui.choose}</p> : !listError && <div className="internal-lesson-calendar" aria-busy={calendarBusy}>
+        <div className="internal-lesson-calendar-content" inert={calendarBusy ? "" : undefined}>
         <div className="internal-lesson-grid-scroll"><div className="internal-lesson-grid" style={{ "--internal-days": Math.max(1, options.weekDays.length) }}>
           {options.weekDays.map((day) => <section key={day} className={`internal-lesson-day ${dragOverDay === day ? "is-drop-target" : ""}`} aria-label={ui.dayNames[day]}
             onDragOverCapture={(event) => { if (drag.current && access.update && !selectionMode) { event.preventDefault(); event.dataTransfer.dropEffect = "move"; setDragOverDay(day); } }}
@@ -441,7 +443,9 @@ export default function InternalLessonsPanel({ access, onClose, currentUserId = 
             {item.clientName} · {item.specialistName} · {item.weekDays.filter((day) => !options.weekDays.includes(day)).map((day) => ui.dayNames[day]).join(", ")}
           </button>)}
         </details>}
-      </>}
+        </div>
+        {calendarBusy && <p className="internal-lesson-loading" role="status">{ui.loading}</p>}
+      </div>}
     </>}
     {exportRange && <CompactDialog title={ui.period} closeLabel={ui.close} busy={exporting} onClose={() => setExportRange(null)}>
       <form onSubmit={(event) => { event.preventDefault(); void exportAll(); }}>

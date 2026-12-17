@@ -655,3 +655,149 @@ test("six weekly lessons across specialists remain six in warnings and unchanged
   await action(db,anchor,'update',{scope:'week',input:{clientId:1,specialistId:1,serviceId:1,weekDays:[1,2]}});
   assert.equal((await list(db)).length,5);
 });
+
+test("classifying a retained legacy confirmed lesson counts all four services in cards and previews without rewriting its mark",async(t)=>{
+  const db=await fixture(t);
+  const original=await list(db),marked=original[0];
+  await setInternalLessonCompletion({organizationId:1,specialistId:1,lessonId:marked.id,expectedClientId:1,date:marked.scheduleDate,completed:true,telegramUserId:10,db});
+  const snapshot=async()=> (await db.query(`SELECT service_id,service_name,completed,version,schedule_date::text
+    FROM internal_lesson_completions WHERE occurrence_id=$1`,[marked.id])).rows[0];
+  const before=await snapshot();
+  await action(db,original[1],'update',{scope:'week',input:{clientId:1,specialistId:1,serviceId:2,weekDays:[1,3,5]}});
+  await db.query(`INSERT INTO internal_lessons(organization_id,client_id,specialist_id,service_id,week_days,starts_on)
+    VALUES(1,1,2,2,ARRAY[3]::smallint[],$1::date)`,[week]);
+  await saveLessonNorm({organizationId:1,serviceId:2,weeklyLimit:2,db});
+  const check=async()=>{
+    const rows=await list(db);
+    assert.equal(rows.length,4);
+    assert.ok(rows.every(row=>row.serviceId===2 && row.serviceName==='Logopedia'));
+    assert.equal(rows.filter(row=>row.normWarning).length,2);
+    assert.ok(rows.filter(row=>row.normWarning).every(row=>row.normWarning.total===4));
+    const filtered=await listInternalLessonCalendar({organizationId:1,specialistId:2,dateFrom:week,dateTo:shiftBotDate(week,6),db});
+    assert.equal(filtered.items.length,1);assert.equal(filtered.items[0].normWarning.total,4);
+    const pending=rows.find(row=>row.specialistId===1 && !row.completed);
+    const edit=await previewLessonNorm({organizationId:1,input:{clientId:1,specialistId:1,serviceId:2,lessonId:pending.id,
+      scope:'week',weekStart:week,weekDays:[1,3,5]},db});
+    assert.equal(edit.warning.currentTotal,4);assert.equal(edit.warning.total,4);
+    const add=await previewLessonNorm({organizationId:1,input:{clientId:1,specialistId:2,serviceId:2,
+      scope:'single',weekStart:week,weekDays:[3]},db});
+    assert.equal(add.warning.currentTotal ?? add.warning.total,5);
+    return rows;
+  };
+  const rows=await check();assert.equal(rows.find(row=>row.id===marked.id).completed,true);
+  assert.deepEqual(await snapshot(),before);
+  assert.equal((await db.query('SELECT service_id FROM internal_lesson_occurrences WHERE id=$1',[marked.id])).rows[0].service_id,null);
+  await setInternalLessonCompletion({organizationId:1,specialistId:1,lessonId:marked.id,expectedClientId:1,date:marked.scheduleDate,completed:false,telegramUserId:10,db});
+  assert.ok((await check()).every(row=>!row.completed));
+  await setInternalLessonCompletion({organizationId:1,specialistId:1,lessonId:marked.id,expectedClientId:1,date:marked.scheduleDate,completed:true,telegramUserId:10,db});
+  assert.equal((await check()).filter(row=>row.completed).length,1);
+});
+
+test("a confirmed explicit service keeps its original norm after the pending group's service changes",async(t)=>{
+  const db=await fixture(t);await assignService(db,1);
+  const original=await list(db),marked=original[0];
+  await setInternalLessonCompletion({organizationId:1,specialistId:1,lessonId:marked.id,expectedClientId:1,date:marked.scheduleDate,completed:true,telegramUserId:10,db});
+  await action(db,original[1],'update',{scope:'week',input:{clientId:1,specialistId:1,serviceId:2,weekDays:[1,3,5]}});
+  await saveLessonNorm({organizationId:1,serviceId:1,weeklyLimit:1,db});
+  await saveLessonNorm({organizationId:1,serviceId:2,weeklyLimit:1,db});
+  const rows=await list(db);
+  assert.equal(rows.find(row=>row.id===marked.id).serviceId,1);
+  assert.equal(rows.filter(row=>row.serviceId===1).length,1);
+  assert.equal(rows.filter(row=>row.serviceId===2).length,2);
+  assert.equal(rows.filter(row=>row.normWarning).length,1);
+  assert.equal(rows.find(row=>row.normWarning).normWarning.total,2);
+});
+
+test("missing services are never guessed from another schedule and recorded journal services take precedence",async(t)=>{
+  const db=await fixture(t),original=await list(db),marked=original[0];
+  await setInternalLessonCompletion({organizationId:1,specialistId:1,lessonId:marked.id,expectedClientId:1,date:marked.scheduleDate,completed:true,telegramUserId:10,db});
+  await db.query(`INSERT INTO internal_lessons(organization_id,client_id,specialist_id,service_id,week_days,starts_on)
+    VALUES(1,1,1,2,ARRAY[3]::smallint[],$1::date)`,[week]);
+  await saveLessonNorm({organizationId:1,serviceId:2,weeklyLimit:1,db});
+  let rows=await list(db);
+  assert.equal(rows.find(row=>row.id===marked.id).serviceId,null);
+  assert.ok(rows.every(row=>!row.normWarning));
+  // A legacy occurrence may have an explicit service only in its journal snapshot.
+  await db.query(`UPDATE internal_lesson_completions SET service_id=2,service_name='Recorded speech lesson'
+    WHERE occurrence_id=$1`,[marked.id]);
+  rows=await list(db);
+  assert.equal(rows.find(row=>row.id===marked.id).serviceId,2);
+  assert.equal(rows.find(row=>row.id===marked.id).serviceName,'Recorded speech lesson');
+  assert.equal(rows.filter(row=>row.normWarning).length,1);
+  assert.equal(rows.find(row=>row.normWarning).normWarning.total,2);
+  // Even a classified root from another specialist cannot classify this occurrence.
+  const rule=(await db.query(`INSERT INTO internal_lessons(organization_id,client_id,specialist_id,service_id,week_days,starts_on,group_id)
+    VALUES(1,1,2,1,ARRAY[3]::smallint[],$1::date,$2) RETURNING id`,[week,marked.groupId])).rows[0];
+  await db.query('UPDATE internal_lesson_occurrences SET series_id=$2 WHERE id=$1',[marked.id,rule.id]);
+  await db.query('UPDATE internal_lesson_completions SET service_id=NULL,service_name=\'\' WHERE occurrence_id=$1',[marked.id]);
+  assert.equal((await list(db)).find(row=>row.id===marked.id).serviceId,null);
+});
+
+for(const scope of ['week','future']) for(const kind of ['update','delete']) {
+  test(`selected weekday ${kind} (${scope}) preserves unchecked days and earlier weeks`,async(t)=>{
+    const db=await fixture(t);await assignService(db,1);
+    const snapshot=rows=>rows.map(({id,revision,scheduleDate,specialistId,serviceId})=>({id,revision,scheduleDate,specialistId,serviceId}));
+    const earlier=snapshot(await list(db));
+    const selected=await list(db,nextWeek),laterDate=shiftBotDate(nextWeek,7),later=await list(db,laterDate);
+    await action(db,selected[0],kind,{scope,targetWeekDays:[3],
+      ...(kind==='update' ? {input:{clientId:1,specialistId:2,serviceId:2,weekDays:[3]}} : {})});
+    const current=await list(db,nextWeek);
+    assert.deepEqual(snapshot(current.filter(row=>row.weekDays[0]!==3)),snapshot(selected.filter(row=>row.weekDays[0]!==3)));
+    assert.equal(current.filter(row=>row.weekDays[0]===3).length,kind==='delete' ? 0 : 1);
+    if(kind==='update') assert.ok(current.filter(row=>row.weekDays[0]===3).every(row=>row.specialistId===2 && row.serviceId===2));
+    assert.deepEqual(snapshot(await list(db)),earlier);
+    const future=await list(db,laterDate);
+    if(scope==='week') assert.deepEqual(snapshot(future),snapshot(later));
+    else {
+      assert.deepEqual(snapshot(future.filter(row=>row.weekDays[0]!==3)),snapshot(later.filter(row=>row.weekDays[0]!==3)));
+      assert.equal(future.filter(row=>row.weekDays[0]===3).length,kind==='delete' ? 0 : 1);
+      if(kind==='update') assert.equal(future.find(row=>row.weekDays[0]===3).specialistId,2);
+    }
+    const far=await list(db,shiftBotDate(nextWeek,28));
+    assert.deepEqual(far.filter(row=>row.weekDays[0]!==3).map(row=>[row.weekDays[0],row.specialistId]),[[1,1],[5,1]]);
+    assert.equal(far.filter(row=>row.weekDays[0]===3).length,scope==='future' && kind==='delete' ? 0 : 1);
+    if(kind==='update') assert.equal(far.find(row=>row.weekDays[0]===3).specialistId,scope==='future' ? 2 : 1);
+    // Re-reading must not materialize duplicate unchecked cards under the split rules.
+    assert.deepEqual(snapshot(await list(db,nextWeek)),snapshot(current));
+  });
+}
+
+test("selected weekday edits keep norm previews aligned and deletion preserves legacy confirmed classification",async(t)=>{
+  const db=await fixture(t),original=await list(db),marked=original[0];
+  await setInternalLessonCompletion({organizationId:1,specialistId:1,lessonId:marked.id,expectedClientId:1,date:marked.scheduleDate,completed:true,telegramUserId:10,db});
+  await action(db,original[1],'update',{scope:'week',input:{clientId:1,specialistId:1,serviceId:2,weekDays:[1,3,5]}});
+  await saveLessonNorm({organizationId:1,serviceId:2,weeklyLimit:1,db});
+  const before=await list(db),pending=before.find(row=>row.weekDays[0]===3),friday=before.find(row=>row.weekDays[0]===5);
+  const preview=await previewLessonNorm({organizationId:1,input:{clientId:1,specialistId:1,serviceId:2,lessonId:pending.id,
+    scope:'week',weekStart:week,weekDays:[3],targetWeekDays:[3]},db});
+  assert.equal(preview.warning.currentTotal,3);assert.equal(preview.warning.total,3);
+  await action(db,pending,'delete',{scope:'week',targetWeekDays:[1,3]});
+  const after=await list(db);
+  assert.deepEqual(after.map(row=>row.weekDays[0]),[1,5]);
+  assert.equal(after.find(row=>row.id===marked.id).completed,true);
+  assert.equal(after.find(row=>row.id===marked.id).serviceId,2);
+  assert.equal(after.find(row=>row.id===friday.id).revision,friday.revision);
+  assert.equal(after.find(row=>row.normWarning).normWarning.total,2);
+  assert.deepEqual((await list(db)).map(row=>row.id),after.map(row=>row.id));
+});
+
+test("weekday selection cannot be empty and future deletion notices mention only selected weekdays",async(t)=>{
+  const db=await fixture(t);await assignService(db,1);await caregiverNotificationAccounts(db);
+  const rows=await list(db,nextWeek);
+  await assert.rejects(action(db,rows[0],'delete',{scope:'week',targetWeekDays:[]}),/INVALID_DAYS/);
+  assert.deepEqual((await list(db,nextWeek)).map(row=>row.id),rows.map(row=>row.id));
+  await action(db,rows[0],'delete',{scope:'future',targetWeekDays:[3]});
+  const deliveries=(await db.query('SELECT payload FROM telegram_caregiver_lesson_deliveries')).rows;
+  assert.equal(deliveries.length,1);assert.deepEqual(deliveries[0].payload.weekDays,[3]);
+  assert.deepEqual((await list(db,shiftBotDate(nextWeek,35))).map(row=>row.weekDays[0]),[1,5]);
+});
+
+test("calendar cards expose first and last names without truncating compound names or changing exported full names",async(t)=>{
+  const db=await fixture(t,connection=>connection.exec(`UPDATE clients SET first_name='Amir Temur',
+    last_name='Abdu Rahmon',middle_name='Alisher ogli' WHERE organization_id=1 AND id=1`));
+  const rows=await list(db);
+  assert.ok(rows.every(row=>row.clientShortName==='Amir Temur Abdu Rahmon'));
+  assert.ok(rows.every(row=>row.clientName==='Amir Temur Abdu Rahmon Alisher ogli'));
+  const exported=await listInternalLessonCalendar({organizationId:1,dateFrom:week,dateTo:shiftBotDate(week,6),exportAll:true,db});
+  assert.ok(exported.items.every(row=>row.clientName==='Amir Temur Abdu Rahmon Alisher ogli'));
+});

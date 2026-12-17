@@ -46,7 +46,7 @@ export default async function internalLessonsRoutes(fastify) {
     req=>deleteLessonNorm({organizationId:req.authContext.organizationId,serviceId:req.params.id})));
   fastify.post("/norms/preview", {config,schema:{body:{type:"object",additionalProperties:false,
     required:["clientId","specialistId","serviceId","weekDays","weekStart"],properties:{clientId:positiveId,specialistId:positiveId,serviceId:positiveId,
-      weekDays:days,weekStart:date,lessonId:positiveId,scope:{enum:["single","week","future"]}}}}},
+      weekDays:days,targetWeekDays:days,weekStart:date,lessonId:positiveId,scope:{enum:["single","week","future"]}}}}},
     handler(PERMISSIONS.INTERNAL_LESSONS_READ,req=>previewLessonNorm({organizationId:req.authContext.organizationId,input:req.body})));
   const calendarQuery = { type: "object", additionalProperties: false, properties: {
     clientId: positiveId, specialistId: positiveId, dateFrom: date, dateTo: date
@@ -61,7 +61,7 @@ export default async function internalLessonsRoutes(fastify) {
       scope: { enum: ["single", "week", "future"] }, input: body,
       items: { type: "array", minItems: 1, maxItems: 1000, items: { type: "object", additionalProperties: false,
         required: ["id", "revision"], properties: { id: positiveId, revision: positiveId } } },
-      fromDay: days.items, toDay: days.items, specialistId: positiveId, serviceId: positiveId, weekDays: days,
+      fromDay: days.items, toDay: days.items, specialistId: positiveId, serviceId: positiveId, weekDays: days, targetWeekDays: days,
       addDays: { ...days, minItems: 0 }, removeDays: { ...days, minItems: 0 }
     }, allOf: [
       { if: { properties: { kind: { const: "create" } } }, then: { required: ["input"] }, else: { required: ["items"] } },

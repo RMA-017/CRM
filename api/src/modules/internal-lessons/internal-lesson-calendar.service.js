@@ -5,6 +5,7 @@ import { botToday, isBotDate, shiftBotDate } from "../telegram-bot/telegram-cale
 import { normalizeInternalLesson } from "./internal-lessons.service.js";
 import { validateLesson, lessonActionPermission } from "./internal-lesson-actions.service.js";
 import { attachLessonNormWarnings } from "./internal-lesson-norms.service.js";
+import { inheritedLessonServiceJoin, resolvedLessonServiceId, resolvedLessonServiceName } from "./internal-lesson-service-resolution.js";
 
 function fail(code, statusCode = 409) { throw Object.assign(new Error(code), { statusCode }); }
 export function calendarWeek(date) {
@@ -30,12 +31,15 @@ export async function listInternalLessonCalendar({ organizationId, clientId = nu
     o.client_id AS "clientId", o.specialist_id AS "specialistId", o.schedule_date::text AS "scheduleDate",
     ARRAY[EXTRACT(ISODOW FROM o.schedule_date)::smallint] AS "weekDays",
     COALESCE(l.week_days, ARRAY[EXTRACT(ISODOW FROM o.schedule_date)::smallint]) AS "seriesWeekDays",
-    COALESCE(l.starts_on=l.ends_on,FALSE) AS "isSingleLesson", o.service_id AS "serviceId", o.service_name AS "serviceName",
-    o.client_name AS "clientName", o.specialist_name AS "specialistName", o.position_name AS "positionName",
+    COALESCE(l.starts_on=l.ends_on,FALSE) AS "isSingleLesson", ${resolvedLessonServiceId} AS "serviceId", ${resolvedLessonServiceName} AS "serviceName",
+    o.client_name AS "clientName", concat_ws(' ',c.first_name,c.last_name) AS "clientShortName",
+    o.specialist_name AS "specialistName", o.position_name AS "positionName",
     EXISTS (SELECT 1 FROM internal_lesson_completions j WHERE j.organization_id = o.organization_id
       AND j.source_lesson_id = o.source_lesson_id AND j.source_client_id = o.client_id
       AND j.source_specialist_id = o.specialist_id AND j.schedule_date = o.schedule_date AND j.completed) AS completed
     FROM internal_lesson_occurrences o LEFT JOIN internal_lessons l ON l.organization_id = o.organization_id AND l.id = o.series_id
+    LEFT JOIN clients c ON c.organization_id=o.organization_id AND c.id=o.client_id
+    ${inheritedLessonServiceJoin}
     WHERE o.organization_id = $1 AND NOT o.removed AND o.schedule_date BETWEEN $2::date AND $3::date
       AND ($4::integer IS NULL OR o.client_id = $4) AND ($5::integer IS NULL OR o.specialist_id = $5)
     ORDER BY o.schedule_date, o.id`, [organizationId, dateFrom, dateTo, clientId, specialistId]);
@@ -100,6 +104,10 @@ export async function performCalendarAction({ organizationId, action, db = null 
   selected.sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
   const scope = action.kind === "move" ? "single" : action.scope || (action.kind.startsWith("bulk") ? "future" : "single");
   const deleting = ["delete", "bulkDelete"].includes(action.kind);
+  const targetDays = action.targetWeekDays ?? null;
+  if (targetDays !== null && (!['update','delete'].includes(action.kind) || !Array.isArray(targetDays)
+    || !targetDays.length || new Set(targetDays).size !== targetDays.length
+    || targetDays.some(day=>!Number.isInteger(day) || day<1 || day>7))) fail('INVALID_DAYS',400);
   const handled = new Set();
   const notificationDetails=[];
   let changed = 0;
@@ -119,18 +127,22 @@ export async function performCalendarAction({ organizationId, action, db = null 
         if (!action.serviceId && !action.specialistId && !action.weekDays && !action.addDays?.length && !action.removeDays?.length) fail("INVALID_ACTION", 400);
       }
       if (row.service_id && !input.serviceId) fail("SERVICE_REQUIRED",400);
+      if(targetDays && (input.weekDays.length!==targetDays.length || input.weekDays.some(day=>!targetDays.includes(day)))) fail('INVALID_DAYS',400);
       await validateService(db,organizationId,input.serviceId,row.service_id);
       await validateLesson(db, organizationId, { client_id: input.clientId, specialist_id: input.specialistId, week_days: input.weekDays }, previous);
     }
     if (["week","future"].includes(scope)) {
       const cutoff = week, until = scope === "week" ? through : null;
-      const {rows:rules}=await db.query(`SELECT *,starts_on::text AS start,ends_on::text AS end,generated_until::text AS horizon
+      const {rows:allRules}=await db.query(`SELECT *,starts_on::text AS start,ends_on::text AS end,generated_until::text AS horizon
         FROM internal_lessons WHERE organization_id=$1 AND group_id=$2
           AND (ends_on IS NULL OR ends_on >= $3::date) AND ($4::date IS NULL OR starts_on <= $4::date)
         ORDER BY id FOR UPDATE`,[organizationId,row.group_id,cutoff,until]);
-      const {rows:affected}=await db.query(`SELECT id,schedule_date::text AS date${deleting ? ",client_id,specialist_id,service_id,client_name,specialist_name,service_name" : ""} FROM internal_lesson_occurrences
+      const rules=allRules.filter(rule=>!targetDays || rule.week_days.some(day=>targetDays.includes(day)));
+      const {rows:affected}=await db.query(`SELECT id,series_id,schedule_date::text AS date${deleting ? ",client_id,specialist_id,service_id,client_name,specialist_name,service_name" : ""} FROM internal_lesson_occurrences
         WHERE organization_id=$1 AND group_id=$2 AND NOT removed AND schedule_date >= $3::date
-          AND ($4::date IS NULL OR schedule_date <= $4::date) ORDER BY id FOR UPDATE`,[organizationId,row.group_id,cutoff,until]);
+          AND ($4::date IS NULL OR schedule_date <= $4::date)
+          AND ($5::smallint[] IS NULL OR EXTRACT(ISODOW FROM schedule_date)::smallint=ANY($5::smallint[]))
+          ORDER BY id FOR UPDATE`,[organizationId,row.group_id,cutoff,until,targetDays]);
       const protectedIds=await completedIds(db,organizationId,affected.map(item=>item.id));
       const pendingRows=affected.filter(item=>!protectedIds.has(item.id));
       const pendingIds=pendingRows.map(item=>item.id);
@@ -146,23 +158,47 @@ export async function performCalendarAction({ organizationId, action, db = null 
           await db.query(`UPDATE internal_lesson_occurrences SET series_id=$3 WHERE organization_id=$1 AND series_id=$2 AND schedule_date >= $4::date`,
             [organizationId,rule.id,suffixId,suffixStart]);
         }
+        const retainedDays=targetDays ? rule.week_days.filter(day=>!targetDays.includes(day)) : [];
+        if(retainedDays.length) {
+          const retainedStart=rule.start>cutoff ? rule.start : cutoff;
+          const retainedEnd=until && rule.end ? (until<rule.end ? until : rule.end) : until || rule.end;
+          const retainedId=await insertSeries(db,organizationId,{clientId:rule.client_id,specialistId:rule.specialist_id,
+            serviceId:rule.service_id,weekDays:retainedDays},retainedStart,retainedEnd,row.group_id,rule.norm_created_order);
+          await db.query('UPDATE internal_lessons SET generated_until=$3::date WHERE organization_id=$1 AND id=$2',
+            [organizationId,retainedId,rule.horizon]);
+          // Unselected occurrences retain their IDs, source identity, attendance and ordering.
+          await db.query(`UPDATE internal_lesson_occurrences SET series_id=$3
+            WHERE organization_id=$1 AND series_id=$2 AND schedule_date >= $4::date
+              AND ($5::date IS NULL OR schedule_date <= $5::date)
+              AND EXTRACT(ISODOW FROM schedule_date)::smallint=ANY($6::smallint[])`,
+            [organizationId,rule.id,retainedId,retainedStart,retainedEnd,retainedDays]);
+        }
         await db.query(`UPDATE internal_lessons SET ends_on=LEAST(COALESCE(ends_on,$3::date-1),$3::date-1)
           WHERE organization_id=$1 AND id=$2`,[organizationId,rule.id,cutoff]);
       }
       await db.query(`UPDATE internal_lesson_occurrences SET removed=TRUE WHERE organization_id=$1 AND id=ANY($2::integer[])`,[organizationId,pendingIds]);
       // A finite group must not overlap a separately created schedule after its known end.
-      const replacementUntil = until || (rules.length && rules.every(rule=>rule.end)
-        ? rules.reduce((max,rule)=>rule.end>max ? rule.end : max,rules[0].end) : null);
-      if (!rules.length && row.series_end && row.series_end<cutoff) fail("SERIES_ENDED");
+      const replacementUntil = until || (allRules.length && allRules.every(rule=>rule.end)
+        ? allRules.reduce((max,rule)=>rule.end>max ? rule.end : max,allRules[0].end) : null);
+      if (!allRules.length && row.series_end && row.series_end<cutoff) fail("SERIES_ENDED");
       if(deleting) {
         notificationDetails.push(...pendingRows.map(item=>deletionDetail(item,replacementUntil)));
         // Also describe cancelled recurrence dates which were not materialized yet.
         for(const rule of rules) {
           const start=[cutoff,rule.start,rule.horizon ? shiftBotDate(rule.horizon,1) : rule.start].sort().at(-1);
           const end=until && rule.end ? (until<rule.end ? until : rule.end) : until || rule.end;
-          const first=firstLessonDate(start,rule.week_days);
+          const days=targetDays ? rule.week_days.filter(day=>targetDays.includes(day)) : rule.week_days;
+          const first=firstLessonDate(start,days);
           if(first && (!end || first<=end)) notificationDetails.push({clientId:rule.client_id,specialistId:rule.specialist_id,
-            serviceId:rule.service_id,weekDays:rule.week_days,dateFrom:start,dateTo:end});
+            serviceId:rule.service_id,weekDays:days,dateFrom:start,dateTo:end});
+        }
+        if(targetDays) for(const item of affected.filter(item=>protectedIds.has(item.id))) {
+          const rule=allRules.find(rule=>rule.id===item.series_id);
+          if(!rule) continue;
+          const retainedId=await insertSeries(db,organizationId,{clientId:rule.client_id,specialistId:rule.specialist_id,
+            serviceId:rule.service_id,weekDays:[new Date(`${item.date}T12:00:00Z`).getUTCDay() || 7]},item.date,item.date,row.group_id,rule.norm_created_order);
+          await db.query('UPDATE internal_lessons SET generated_until=$3::date WHERE organization_id=$1 AND id=$2',[organizationId,retainedId,item.date]);
+          await db.query('UPDATE internal_lesson_occurrences SET series_id=$3 WHERE organization_id=$1 AND id=$2',[organizationId,item.id,retainedId]);
         }
       }
       const replacementId=!deleting ? await insertSeries(db,organizationId,input,cutoff,replacementUntil,row.group_id) : null;
