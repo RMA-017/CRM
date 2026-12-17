@@ -2,6 +2,24 @@ import pool from "../../config/db.js";
 import { telegramChildName } from "./telegram-child-name.js";
 
 const MAX_ATTEMPTS = 8;
+const CHILD_NOTIFICATION_TYPES = new Set(['schedule-created','schedule-updated','schedule-deleted','appointment-parent-cancelled']);
+
+function notificationChildData(account) {
+  const payload=account.payload || {},data=payload.data || payload;
+  const items=Array.isArray(data.items) ? data.items : [];
+  const ownItems=items.filter(item=>Number(item.specialistId || item.specialist_id)===Number(account.user_id));
+  return {data,first:(ownItems.length ? ownItems : items)[0] || {}};
+}
+
+async function hydrateLegacyNotificationChild(account, organizationId, db) {
+  if(!CHILD_NOTIFICATION_TYPES.has(account.event_type)) return;
+  const {data,first}=notificationChildData(account);
+  if(telegramChildName(first) || telegramChildName(data)) return;
+  const clientId=Number(first.clientId || first.client_id || data.clientId || data.client_id || data.childId);
+  if(!Number.isSafeInteger(clientId) || clientId<=0 || clientId>2147483647) return;
+  const {rows:[child]}=await db.query('SELECT first_name,last_name FROM clients WHERE organization_id=$1 AND id=$2',[organizationId,clientId]);
+  account.clientShortName=telegramChildName(child) || `#${clientId}`;
+}
 
 export function formatSpecialistNotification(account) {
   const ru = account.language !== "uz";
@@ -14,12 +32,9 @@ export function formatSpecialistNotification(account) {
   };
   const title = titles[account.event_type];
   if (!title) return account.message;
-  const payload = account.payload || {};
-  const data = payload.data || payload;
-  const items = Array.isArray(data.items) ? data.items : [];
-  const ownItems = items.filter((item) => Number(item.specialistId || item.specialist_id) === Number(account.user_id));
-  const first = (ownItems.length ? ownItems : items)[0] || {};
+  const {data,first}=notificationChildData(account);
   const child = telegramChildName(first) || telegramChildName(data)
+    || account.clientShortName
     || data.clientName || data.client_name || data.childName || first.clientName || first.client_name;
   const specialist = data.specialistName || data.specialist_name || first.specialistName || first.specialist_name;
   const date = first.appointmentDate || first.appointment_date || data.appointmentDate || data.absenceDate || data.dateFrom || data.date;
@@ -79,6 +94,7 @@ export async function runSpecialistNotificationSweep({ db = pool, send = sendSpe
         continue;
       }
       try {
+        await hydrateLegacyNotificationChild(account,item.organization_id,db);
         await send({ ...account, message: formatSpecialistNotification(account) });
       } catch (error) {
         const permanent = [400, 401, 403].includes(Number(error.telegramCode));

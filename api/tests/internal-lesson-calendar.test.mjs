@@ -556,7 +556,7 @@ test("caregiver outbox groups weekdays, targets only assigned verified accounts,
   let deliveries=(await db.query('SELECT * FROM telegram_caregiver_lesson_deliveries ORDER BY id')).rows;
   assert.equal(deliveries.length,1);assert.equal(String(deliveries[0].telegram_user_id),'101');
   assert.equal(deliveries[0].event_type,'created');assert.deepEqual(deliveries[0].payload.weekDays,[1,3,5]);
-  assert.equal(deliveries[0].payload.childName,'Child Surname Middle');assert.equal(deliveries[0].payload.specialistName,'First Specialist');
+  assert.equal(deliveries[0].payload.childName,'Child Surname');assert.equal(deliveries[0].payload.specialistName,'First Specialist');
   assert.equal(deliveries[0].payload.serviceName,'ABA');
   await list(db,shiftBotDate(nextWeek,21));
   assert.equal((await db.query('SELECT COUNT(*)::integer AS n FROM telegram_caregiver_lesson_deliveries')).rows[0].n,1);

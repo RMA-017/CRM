@@ -498,6 +498,22 @@ test("each parent child has an independent schedule message, calendar and scoped
   assert.ok(calls.every((call) => call.method !== "deleteMessage"));
 });
 
+test("parent schedule and calendar screens omit child patronymics in Uzbek and Russian",async()=>{
+  for(const language of ['uz','ru']) {
+    const {navigator,session,calls}=setup({state:{language,active_role:'parent',contacts:{parent:parent.phoneNumber}},
+      adapters:{getParent:async()=>({...parent,language}),
+        children:async()=>[{id:4,first_name:'Amir Temur',last_name:'Abdu Rahmon',middle_name:'ChildPatronymic'}],
+        day:async()=>telegramInteractionContext.getStore().screen('Lessons')}});
+    await navigator.process(callback('ui:parent'));
+    assert.equal(session.view.parentScreens[4].name,'Amir Temur Abdu Rahmon');
+    assert.ok(calls.at(-1).payload.text.includes('Amir Temur Abdu Rahmon'));
+    assert.ok(!calls.at(-1).payload.text.includes('ChildPatronymic'));
+    await navigator.process(callback('ui:pc:4:2026-12'));
+    assert.ok(calls.at(-1).payload.text.includes('Amir Temur Abdu Rahmon'));
+    assert.ok(!calls.at(-1).payload.text.includes('ChildPatronymic'));
+  }
+});
+
 test("reminder callbacks and cancellation reasons update the pressed reminder instead of an unrelated menu", async () => {
   const { navigator, calls, session } = setup({
     state: { ui_message_id: 20 }, adapters: {

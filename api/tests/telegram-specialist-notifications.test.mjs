@@ -78,3 +78,19 @@ test("known notifications use bot language and lesson details; other event types
     "Dars yaratildi\nOwn child\nSpecialist\n24.10.2026 14:00");
   assert.equal(formatSpecialistNotification({ event_type: "another-event", message: "Original notification" }), "Original notification");
 });
+
+test("queued legacy notifications load structured child names within their organization and keep specialist names intact",async()=>{
+  const sent=[],queries=[];
+  const db={query:async(sql,params)=>{
+    queries.push({sql,params});
+    if(sql.startsWith('WITH candidates'))return {rows:[{id:1,notification_id:10,organization_id:7,telegram_user_id:101,phone:'998901234567',attempts:1}]};
+    if(sql.includes('SELECT a.bot_token'))return {rows:[{bot_token:'test',chat_id:101,language:'uz',user_id:8,event_type:'schedule-created',
+      payload:{data:{items:[{clientId:77,specialistId:9,clientName:'Other Child Patronymic'},
+        {clientId:4,specialistId:8,clientName:'Karimov Ali Valiyevich',specialistName:'Specialist Full Name'}]}}}]};
+    if(sql.startsWith('SELECT first_name,last_name FROM clients'))return {rows:[{first_name:'Ali',last_name:'Karimov'}]};
+    return {rows:[]};
+  }};
+  await runSpecialistNotificationSweep({db,send:async message=>sent.push(message)});
+  assert.equal(sent[0].message,'Dars yaratildi\nAli Karimov\nSpecialist Full Name');
+  assert.deepEqual(queries.find(({sql})=>sql.startsWith('SELECT first_name,last_name FROM clients')).params,[7,4]);
+});

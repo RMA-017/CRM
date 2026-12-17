@@ -33,7 +33,7 @@ export async function queueCaregiverLessonChanges({organizationId,eventType,deta
   ) INSERT INTO telegram_caregiver_lesson_deliveries
     (organization_id,telegram_user_id,phone,client_id,operation_id,group_key,event_type,payload)
     SELECT DISTINCT a.organization_id,a.telegram_user_id,a.phone,d.client_id,$2::uuid,d.item->>'key',$3,
-      d.item || jsonb_build_object('childName',COALESCE(d.item->>'childName',concat_ws(' ',c.first_name,c.last_name,c.middle_name)),
+      d.item || jsonb_build_object('childName',concat_ws(' ',c.first_name,c.last_name),
         'specialistName',COALESCE(d.item->>'specialistName',NULLIF(TRIM(u.full_name),''),u.username),
         'serviceName',COALESCE(d.item->>'serviceName',service.name,''))
     FROM details d JOIN telegram_caregiver_lesson_accounts a ON a.organization_id=$1 AND a.client_id=d.client_id

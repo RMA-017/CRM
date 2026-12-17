@@ -267,7 +267,7 @@ export function createTelegramNavigator({ settings, session, db, api, legacy, fr
     session.active_role = "caregiver";
     session.view = { kind: "children", page };
     const { rows } = await db.query(
-      `SELECT c.id, concat_ws(' ', c.first_name, c.last_name, c.middle_name) AS name
+      `SELECT c.id, concat_ws(' ', c.first_name, c.last_name) AS name
        FROM caregiver_clients cc JOIN clients c ON c.organization_id = cc.organization_id AND c.id = cc.client_id
        WHERE cc.organization_id = $1 AND cc.caregiver_id = $2 ORDER BY LOWER(c.first_name), LOWER(c.last_name), c.id`,
       [settings.organizationId, caregiver.id]
@@ -283,7 +283,7 @@ export function createTelegramNavigator({ settings, session, db, api, legacy, fr
   async function allowedChild(caregiver, clientId) {
     if (!Number.isSafeInteger(clientId) || clientId <= 0 || clientId > 2147483647) return null;
     const { rows } = await db.query(
-      `SELECT c.id, concat_ws(' ', c.first_name, c.last_name, c.middle_name) AS name
+      `SELECT c.id, concat_ws(' ', c.first_name, c.last_name) AS name
        FROM caregiver_clients cc JOIN clients c ON c.organization_id = cc.organization_id AND c.id = cc.client_id
        WHERE cc.organization_id = $1 AND cc.caregiver_id = $2 AND c.id = $3`, [settings.organizationId, caregiver.id, clientId]
     );
@@ -352,7 +352,7 @@ export function createTelegramNavigator({ settings, session, db, api, legacy, fr
       await ensureInternalLessonCalendar({ organizationId, throughDate: date, db });
       const weekday = new Date(`${date}T12:00:00Z`).getUTCDay() || 7;
       const { rows } = await db.query(
-        `SELECT l.id, l.client_id, COALESCE(journal.completed, FALSE) AS completed, concat_ws(' ', c.first_name, c.last_name, c.middle_name) AS child_name,
+        `SELECT l.id, l.client_id, COALESCE(journal.completed, FALSE) AS completed, concat_ws(' ', c.first_name, c.last_name) AS child_name,
            COALESCE(NULLIF(TRIM(u.full_name), ''), u.username) AS specialist_name, COALESCE(l.service_name, '') AS service_name
          FROM internal_lesson_occurrences l JOIN clients c ON c.organization_id = l.organization_id AND c.id = l.client_id
          JOIN users u ON u.organization_id = l.organization_id AND u.id = l.specialist_id
@@ -375,7 +375,7 @@ export function createTelegramNavigator({ settings, session, db, api, legacy, fr
       if (date <= botToday()) {
         const history = await db.query(`SELECT j.id::text AS completion_id, j.source_lesson_id AS id,
           j.source_client_id AS client_id,
-          COALESCE(NULLIF(TRIM(concat_ws(' ', child.first_name, child.last_name, child.middle_name)), ''), j.client_name) AS child_name,
+          COALESCE(NULLIF(TRIM(concat_ws(' ', child.first_name, child.last_name)), ''), '#' || j.source_client_id::text) AS child_name,
           j.specialist_name, j.service_name, TRUE AS completed
           FROM internal_lesson_completions j
           LEFT JOIN clients child ON child.organization_id = j.organization_id AND child.id = j.source_client_id
